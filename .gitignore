@@ -1,0 +1,12 @@
+# Personal data: resume, preferences, database, watchlist, labels. Never commit.
+data/*
+!data/.gitkeep
+
+node_modules/
+*.log
+.env
+.env.*
+*.sqlite
+*.sqlite-*
+*.db
+.DS_Store

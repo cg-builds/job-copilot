@@ -1,0 +1,15 @@
+{
+  "name": "job-copilot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A private, local job-hunt copilot: finds postings from approved sources, scores fit against your resume with a local model, drafts cover letters and tracks applications.",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test",
+    "lint": "node tools/lint.mjs",
+    "search": "node src/search.mjs",
+    "eval": "node eval/run.mjs"
+  }
+}

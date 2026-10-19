@@ -1,0 +1,93 @@
+# Job Copilot: SPEC
+
+## Goal
+A private, local web app that finds job postings, scores how well CG fits each one, explains the gaps, drafts a tailored cover letter, and tracks applications. Nothing is ever sent or submitted without CG. For CG's search across AI roles and salaried WordPress/web roles; built to be a public portfolio piece.
+
+The headline result: how closely the app's fit scores agree with CG's own judgment on 20 real postings, and minutes saved per application.
+
+## Scope (v1)
+- **Profile:** CG's resume (Markdown, imported from PDF, Word or text once) plus preferences: target tracks (AI, WordPress/web), remote or hybrid near Hyde Park NY, salary floor (optional), dealbreakers, keywords.
+- **Add a job:** paste the posting text or a link. Greenhouse and Lever links use their public APIs; other links are fetched and cleaned as a best effort, falling back to "paste the text instead".
+- **Analyze:** extract structured fields (title, company, location, remote, salary, required skills, nice-to-haves, years of experience), assign a track (AI or WordPress/web), score fit 0 to 100, and list each requirement as met, partly met or missing, quoting the resume line that supports it.
+- **Cover letter:** a draft in CG's voice built only from facts in the resume, editable in the page, with copy and download. Style checks before showing: no em dashes, length limit, no claims missing from the resume (flagged, not silently removed).
+- **Tracker:** statuses saved, applied, interviewing, offer, rejected, withdrawn; applied date, follow-up date, notes. Follow-ups due today are shown at the top.
+- **Auto-search:** pulls new postings from approved sources, removes duplicates and already-seen jobs, filters by keywords and dealbreakers, scores the rest, and shows them in a "New matches" inbox ranked by fit. Run by a button, plus an optional daily Windows scheduled task.
+- **Evaluation:** CG labels 20 postings with his own fit score (1 to 5) and apply or skip; a script measures agreement with the app.
+- **Write-up:** README with screenshots (using the fictional example profile) and `docs/writeup.md`.
+
+## Out of scope
+- Submitting applications, sending email, or contacting anyone automatically.
+- LinkedIn, Indeed, Glassdoor or any site whose terms forbid automated access. No scraping of logged-in pages.
+- Hosting online, multiple users, mobile app.
+
+## Job sources (auto-search)
+| Source | Access | Rules to follow |
+| --- | --- | --- |
+| Greenhouse boards | `GET https://boards-api.greenhouse.io/v1/boards/{company}/jobs?content=true`, no key | Only companies on CG's watchlist |
+| Lever boards | `GET https://api.lever.co/v0/postings/{company}?mode=json`, no key | Only watchlist companies; retry if HTML comes back instead of JSON |
+| Remotive | `GET https://remotive.com/api/remote-jobs?search=...`, no key | At most 4 fetches a day and never more than 2 a minute; show "via Remotive" with a link to the original posting |
+| Adzuna | Official API with a free developer key | Optional; only runs when a key is set; show "Jobs by Adzuna" |
+
+The watchlist (`data/watchlist.json`) starts with a handful of AI companies that use Greenhouse or Lever; CG edits it. Every source has a polite delay between requests and a clear User-Agent naming the app.
+
+## Stack and constraints
+- Node.js 24, ES modules (`.mjs`). No npm dependencies unless one is truly unavoidable (ask first). Storage uses the built-in `node:sqlite`. Tests use `node:test`.
+- Server: `node:http` on 127.0.0.1 only (never reachable from other machines). Front end: plain HTML, CSS and JavaScript modules served by the app, no build step.
+- **AI models:**
+  - Default: local Ollama, `qwen3.8:27b` (88% tool-call accuracy in toolcall-bench, no relay needed), using Ollama's structured outputs (`format` with a JSON schema) so replies always parse.
+  - Optional: Claude through the Anthropic API, only when `ANTHROPIC_API_KEY` is set and CG picks it for a task. The page shows which model produced each result.
+  - Model names live in one config file.
+- Prompts live in `prompts/*.md`, not buried in code.
+- Windows 11 dev machine; must also run on macOS and Linux.
+
+## Privacy
+- Everything personal lives in `data/` (resume, preferences, database, watchlist, labels), which is gitignored and never committed.
+- `examples/` holds a fictional profile and fictional postings for tests, screenshots and the public demo.
+- With Claude off, nothing leaves the PC except requests to the job sources.
+
+## Files
+```
+server.mjs                    starts the local web app (npm start)
+src/db.mjs                    node:sqlite schema and queries (jobs, analyses, letters, applications, sources_seen)
+src/profile.mjs               load resume and preferences from data/
+src/llm/ollama.mjs            Ollama chat with JSON-schema structured output
+src/llm/claude.mjs            optional Anthropic client
+src/llm/index.mjs             picks the model per task from config
+src/analyze.mjs               extract + score + requirement evidence
+src/letter.mjs                cover letter draft + style checks
+src/fetch-posting.mjs         link to clean text (Greenhouse, Lever, generic)
+src/sources/*.mjs             greenhouse, lever, remotive, adzuna
+src/search.mjs                run sources, dedupe, filter, score, fill the inbox
+prompts/*.md                  extract, score, letter
+public/                       index.html, app.js, styles.css
+eval/labels.example.json      label format (real labels go in data/labels.json)
+eval/run.mjs                  agreement report
+examples/                     fictional resume, preferences, postings
+test/*.test.mjs               unit tests with recorded model replies, never live calls
+```
+
+## Edge cases that must be handled
+- Ollama not running or the model not pulled: the page says so in plain words; nothing crashes.
+- A model reply that fails schema validation: retry once, then show the error with the raw reply.
+- Links that need a login or block fetching: say so and ask for pasted text.
+- The same job from two sources: keep one, record both sources.
+- Postings with no salary or vague location: leave the field empty, never guess.
+- A cover letter claim not found in the resume: flag it for CG to confirm or remove.
+- Very long postings: trim boilerplate (benefits, EEO statements) before sending to the model.
+- Source rate limits: remember the last fetch time per source in the database and refuse to fetch early.
+
+## Milestones
+1. **Skeleton and profile:** folders, `package.json` scripts (`start`, `test`, `lint`, `search`, `eval`), database schema, profile loading, the server serving a page that shows the profile, fictional example profile. Check passes.
+2. **AI layer and analysis:** Ollama client with structured output, optional Claude client, prompts, extraction and scoring with requirement evidence. Unit tests with recorded replies.
+3. **Web UI for jobs:** add by paste or link (Greenhouse, Lever, generic), analysis view (score, met and missing requirements, gaps), job list, tracker with statuses and follow-ups.
+4. **Cover letters:** draft, edit, copy, download, style checks and unsupported-claim flags.
+5. **Auto-search:** the four sources, watchlist, rate limits, dedupe, keyword and dealbreaker filter, "New matches" inbox, `npm run search`, optional scheduled task script.
+6. **Evaluation:** CG labels 20 postings; `npm run eval` reports agreement (share within 1 point, apply or skip agreement, rank correlation); tune prompts once and report before and after.
+7. **Write-up:** README with screenshots from the example profile; `docs/writeup.md` with problem, method, results, one headline number, limits, next steps.
+
+## Done means
+- `npm start` opens a working app at http://127.0.0.1:8090 with the example profile when `data/` is empty.
+- Pasting a posting produces an analysis and a cover letter draft with local Qwen, with no internet needed beyond the posting link.
+- `npm run search` fills the inbox from at least Greenhouse, Lever and Remotive while obeying each source's limits.
+- `npm run eval` prints the agreement numbers from CG's 20 labels.
+- `tools\check.cmd` passes on a clean checkout, and `git ls-files` shows nothing from `data/`.

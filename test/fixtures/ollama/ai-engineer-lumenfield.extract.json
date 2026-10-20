@@ -1,0 +1,18 @@
+{
+  "model": "qwen3.8:27b",
+  "created_at": "2026-10-20T06:18:11.2884042Z",
+  "message": {
+    "role": "assistant",
+    "content": "{\n  \"title\": \"AI Engineer, Applied LLM Products\",\n  \"company\": \"Lumenfield Labs\",\n  \"location\": null,\n  \"remote\": \"remote\",\n  \"salary_text\": \"$130,000 to $155,000 per year, plus equity.\",\n  \"salary_min\": 130000,\n  \"salary_max\": 155000,\n  \"salary_period\": \"year\",\n  \"required_skills\": [\n    \"3+ years of professional software development\",\n    \"Experience building applications on large language models\",\n    \"Python\",\n    \"Experience with RAG or semantic search\",\n    \"Experience designing evaluations for model output\"\n  ],\n  \"nice_to_haves\": [\n    \"TypeScript\",\n    \"Running local models (Ollama or similar)\",\n    \"Experience in a client services or agency setting\"\n  ],\n  \"years_experience\": 3,\n  \"track\": \"ai\"\n}",
+    "thinking": ""
+  },
+  "done": true,
+  "done_reason": "stop",
+  "total_duration": 2671197700,
+  "load_duration": 2992000,
+  "prompt_eval_count": 598,
+  "prompt_eval_cached_count": 86,
+  "prompt_eval_duration": 561009000,
+  "eval_count": 228,
+  "eval_duration": 1839395000
+}

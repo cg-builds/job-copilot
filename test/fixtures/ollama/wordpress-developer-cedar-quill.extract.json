@@ -1,0 +1,18 @@
+{
+  "model": "qwen3.8:27b",
+  "created_at": "2026-10-20T06:18:57.4330799Z",
+  "message": {
+    "role": "assistant",
+    "content": "{\n  \"title\": \"WordPress Developer\",\n  \"company\": \"Cedar & Quill Agency\",\n  \"location\": \"Riverton, NY\",\n  \"remote\": \"hybrid\",\n  \"salary_text\": null,\n  \"salary_min\": null,\n  \"salary_max\": null,\n  \"salary_period\": null,\n  \"required_skills\": [\n    \"4+ years building WordPress sites professionally\",\n    \"PHP\",\n    \"modern JavaScript\",\n    \"Custom Gutenberg block development\",\n    \"WooCommerce\",\n    \"Accessibility testing\"\n  ],\n  \"nice_to_haves\": [\n    \"WP-CLI\",\n    \"automated deploys\",\n    \"Experience with headless WordPress\"\n  ],\n  \"years_experience\": 4,\n  \"track\": \"wordpress\"\n}",
+    "thinking": ""
+  },
+  "done": true,
+  "done_reason": "stop",
+  "total_duration": 2045549700,
+  "load_duration": 3000200,
+  "prompt_eval_count": 549,
+  "prompt_eval_cached_count": 86,
+  "prompt_eval_duration": 343717000,
+  "eval_count": 185,
+  "eval_duration": 1522248000
+}

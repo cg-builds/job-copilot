@@ -1,0 +1,18 @@
+{
+  "model": "qwen3.8:27b",
+  "created_at": "2026-10-20T06:18:55.3838419Z",
+  "message": {
+    "role": "assistant",
+    "content": "{\n  \"requirements\": [\n    {\n      \"requirement\": \"5+ years of web development experience\",\n      \"kind\": \"required\",\n      \"status\": \"met\",\n      \"evidence\": \"Web developer with 7 years of WordPress and front-end work, now building small AI tools.\",\n      \"note\": \"Seven years of web development is clearly stated and supported by roles from 2018 to present.\"\n    },\n    {\n      \"requirement\": \"Strong PHP and MySQL\",\n      \"kind\": \"required\",\n      \"status\": \"met\",\n      \"evidence\": \"Back end:** PHP, MySQL, REST APIs, Node.js\",\n      \"note\": \"PHP and MySQL are listed as core back-end skills and backed by years of WordPress and WooCommerce work.\"\n    },\n    {\n      \"requirement\": \"JavaScript and CSS\",\n      \"kind\": \"required\",\n      \"status\": \"met\",\n      \"evidence\": \"Front end:** HTML, CSS, JavaScript, accessibility (WCAG 2.1 AA), performance tuning\",\n      \"note\": \"Both JavaScript and CSS are explicitly listed as front-end skills with additional performance and accessibility work.\"\n    },\n    {\n      \"requirement\": \"REST API design\",\n      \"kind\": \"required\",\n      \"status\": \"met\",\n      \"evidence\": \"Back end:** PHP, MySQL, REST APIs, Node.js\",\n      \"note\": \"REST APIs are listed among core back-end skills.\"\n    },\n    {\n      \"requirement\": \"Experience with automated testing\",\n      \"kind\": \"required\",\n      \"status\": \"missing\",\n      \"evidence\": null,\n      \"note\": \"The resume mentions GitHub Actions for deploys and a prompt evaluation kit, but no traditional automated testing of application code (unit, integration, or end-to-end tests).\"\n    },\n    {\n      \"requirement\": \"React\",\n      \"kind\": \"nice\",\n      \"status\": \"missing\",\n      \"evidence\": null,\n      \"note\": \"React is not mentioned anywhere in the resume.\"\n    },\n    {\n      \"requirement\": \"Experience with print or e-commerce software\",\n      \"kind\": \"nice\",\n      \"status\": \"met\",\n      \"evidence\": \"Developed WooCommerce stores for 12 small retailers\",\n      \"note\": \"WooCommerce e-commerce work for multiple retailers satisfies the e-commerce portion of this nice-to-have.\"\n    }\n  ],\n  \"fit_score\": 73,\n  \"summary\": \"You check most of the required boxes for this role with solid PHP, MySQL, JavaScript, CSS, and REST API experience backed by seven years of WordPress work. The main gap is automated testing of application code, which the posting lists as a required skill but your resume does not demonstrate. On the nice-to-have side, your WooCommerce work aligns well with e-commerce, though React is absent.\",\n  \"gaps\": [\n    \"No evidence of automated testing (unit, integration, or e2e) of application code\",\n    \"No React experience\",\n    \"Salary not stated in the posting, so the $85k floor cannot be confirmed\",\n    \"AI track alignment is weak since the role is PHP/JS focused with no AI component\"\n  ]\n}",
+    "thinking": ""
+  },
+  "done": true,
+  "done_reason": "stop",
+  "total_duration": 21904143600,
+  "load_duration": 4000400,
+  "prompt_eval_count": 1320,
+  "prompt_eval_cached_count": 876,
+  "prompt_eval_duration": 353454000,
+  "eval_count": 1900,
+  "eval_duration": 21342089000
+}

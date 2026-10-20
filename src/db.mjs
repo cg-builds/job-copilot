@@ -96,6 +96,11 @@ const MIGRATIONS = [
   );
   CREATE INDEX applications_by_follow_up ON applications (follow_up_on);
   `,
+  `
+  -- Milestone 2: the fit summary and gap list shown with each analysis.
+  ALTER TABLE analyses ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+  ALTER TABLE analyses ADD COLUMN gaps_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(gaps_json));
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -130,4 +135,79 @@ export function migrate(db) {
       throw err;
     }
   }
+}
+
+function inTransaction(db, fn) {
+  db.exec('BEGIN');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+// Stores a posting and where it came from. Returns the new job id.
+export function addJob(db, { description, title = null, company = null, location = null, url = null, source = 'paste', externalId = null }) {
+  return inTransaction(db, () => {
+    const jobId = Number(
+      db
+        .prepare('INSERT INTO jobs (title, company, location, url, description) VALUES (?, ?, ?, ?, ?)')
+        .run(title, company, location, url, description).lastInsertRowid,
+    );
+    db.prepare('INSERT INTO job_sources (job_id, source, external_id, url) VALUES (?, ?, ?, ?)').run(jobId, source, externalId, url);
+    return jobId;
+  });
+}
+
+// Stores the result of analyzePosting() and fills in the job's title, company and location when
+// they are still empty. Returns the new analysis id.
+export function saveAnalysis(db, jobId, analysis) {
+  const { fields, requirements, checks, trimmed, models } = analysis;
+  const model = [...new Set([models.extract, models.score])].join(', ');
+  return inTransaction(db, () => {
+    const analysisId = Number(
+      db
+        .prepare(
+          `INSERT INTO analyses (job_id, model, track, fit_score, fields_json, requirements_json, summary, gaps_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          jobId,
+          model,
+          analysis.track,
+          analysis.fitScore,
+          JSON.stringify({ ...fields, checks, trimmed, models }),
+          JSON.stringify(requirements),
+          analysis.summary,
+          JSON.stringify(analysis.gaps),
+        ).lastInsertRowid,
+    );
+    db.prepare(
+      `UPDATE jobs SET title = COALESCE(title, ?), company = COALESCE(company, ?), location = COALESCE(location, ?)
+       WHERE id = ?`,
+    ).run(fields.title, fields.company, fields.location, jobId);
+    return analysisId;
+  });
+}
+
+export function latestAnalysis(db, jobId) {
+  const row = db
+    .prepare('SELECT * FROM analyses WHERE job_id = ? ORDER BY created_at DESC, id DESC LIMIT 1')
+    .get(jobId);
+  if (!row) return null;
+  return {
+    id: row.id,
+    jobId: row.job_id,
+    model: row.model,
+    track: row.track,
+    fitScore: row.fit_score,
+    summary: row.summary,
+    fields: JSON.parse(row.fields_json),
+    requirements: JSON.parse(row.requirements_json),
+    gaps: JSON.parse(row.gaps_json),
+    createdAt: row.created_at,
+  };
 }

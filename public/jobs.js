@@ -1,6 +1,7 @@
 // Job views: add a job, the job list with follow-ups, one job's analysis and its tracker entry.
 // Analyses run in the background on the server; this page polls once a second to show progress.
 // Text is always added with textContent, never parsed as HTML.
+import { createLetterCard } from './letter.js';
 import { $, TRACK_NAMES, el, getJson, safeLink, sendJson } from './ui.js';
 
 const STATUS_NAMES = {
@@ -195,25 +196,43 @@ export async function showJob(id) {
   }
   if (token !== viewToken) return;
 
-  const page = { id, token, header: el('section', { className: 'card' }), run: el('div'), analysis: el('div') };
+  const page = { id, token, header: el('section', { className: 'card' }), run: el('div'), analysis: el('div'), analysisKey: null, following: false };
+  page.letter = createLetterCard({ jobId: id, onStart: () => refresh(page), onAnalyze: (button) => startAnalysis(page, button) });
   const note = notice ? el('p', { className: 'banner', textContent: notice }) : null;
   notice = null;
-  box.replaceChildren(...[note, page.header, page.run, page.analysis, trackerCard(id, data.application), postingCard(data.job)].filter(Boolean));
+  box.replaceChildren(...[note, page.header, page.run, page.analysis, page.letter.node, trackerCard(id, data.application), postingCard(data.job)].filter(Boolean));
   update(page, data);
-  if (isActive(data.run)) follow(page);
+  if (anyActive(data)) follow(page);
 }
 
 const isActive = (run) => run?.state === 'queued' || run?.state === 'running';
+const anyActive = (data) => isActive(data.run) || isActive(data.letterRun);
 
-// Redraws the parts that change while an analysis runs. The tracker form is never redrawn here,
-// so typing in it is not lost.
+// Redraws the parts that change while an analysis or a letter draft runs. The tracker form and the
+// letter editor are never redrawn here, so typing in them is not lost.
 function update(page, data) {
   renderHeader(page.header, data);
   renderRun(page, data);
-  renderAnalysis(page, data.analysis);
+  // Redrawn only when the analysis or its run changes, so its buttons come back after a run.
+  const key = `${data.analysis?.id}:${data.run?.state}`;
+  if (key !== page.analysisKey) {
+    page.analysisKey = key;
+    renderAnalysis(page, data.analysis);
+  }
+  page.letter.update(data);
+}
+
+// Reloads the job after starting a run, and follows it while anything is queued or running.
+async function refresh(page) {
+  const data = await getJson(`/api/jobs/${page.id}`);
+  if (page.token !== viewToken) return;
+  update(page, data);
+  if (anyActive(data)) follow(page);
 }
 
 function follow(page) {
+  if (page.following) return;
+  page.following = true;
   const tick = async () => {
     if (page.token !== viewToken) return;
     let data;
@@ -228,12 +247,13 @@ function follow(page) {
       return;
     }
     if (page.token !== viewToken) return;
-    if (isActive(data.run)) {
-      renderRun(page, data);
+    update(page, data);
+    if (anyActive(data)) {
       setTimeout(tick, POLL_MS);
     } else {
-      update(page, data);
-      if (data.run?.state === 'failed' && ['unavailable', 'model_missing'].includes(data.run.error?.kind)) checkModel();
+      page.following = false;
+      const modelDown = (run) => run?.state === 'failed' && ['unavailable', 'model_missing'].includes(run.error?.kind);
+      if (modelDown(data.run) || modelDown(data.letterRun)) checkModel();
     }
   };
   setTimeout(tick, POLL_MS);
@@ -243,9 +263,7 @@ async function startAnalysis(page, button) {
   button.disabled = true;
   try {
     await sendJson('POST', `/api/jobs/${page.id}/analyze`, {});
-    const data = await getJson(`/api/jobs/${page.id}`);
-    renderRun(page, data);
-    if (isActive(data.run)) follow(page);
+    await refresh(page);
   } catch (err) {
     button.disabled = false;
     button.after(el('p', { className: 'message error', textContent: `Could not start the analysis: ${err.message}` }));

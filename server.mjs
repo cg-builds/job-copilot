@@ -14,13 +14,18 @@ import {
   findJobBySource,
   getApplication,
   getJob,
+  getLetter,
   latestAnalysis,
+  latestLetter,
   listJobs,
   openDb,
   saveAnalysis,
   saveApplication,
+  saveLetter,
   schemaVersion,
+  updateLetter,
 } from './src/db.mjs';
+import { MAX_LETTER_CHARS, draftLetter, recheckFlags } from './src/letter.mjs';
 import { FetchError, MAX_POSTING_TEXT, describeLink, fetchPosting, httpGet } from './src/fetch-posting.mjs';
 import { checkOllama } from './src/llm/ollama.mjs';
 import { LlmError } from './src/llm/schema.mjs';
@@ -97,6 +102,8 @@ const ROUTES = [
   [/^\/api\/jobs\/(\d{1,12})$/, { GET: jobDetail }],
   [/^\/api\/jobs\/(\d{1,12})\/analyze$/, { POST: startAnalysis }],
   [/^\/api\/jobs\/(\d{1,12})\/application$/, { PATCH: updateApplication }],
+  [/^\/api\/jobs\/(\d{1,12})\/letter$/, { POST: startLetter }],
+  [/^\/api\/letters\/(\d{1,12})$/, { PATCH: saveLetterEdits }],
 ];
 
 async function handle(req, res, ctx) {
@@ -205,7 +212,9 @@ function jobDetail(req, res, ctx, id) {
     job,
     analysis: latestAnalysis(ctx.db, job.id),
     application: getApplication(ctx.db, job.id),
-    run: ctx.runner.get(job.id),
+    letter: latestLetter(ctx.db, job.id),
+    run: ctx.runner.get('analyze', job.id),
+    letterRun: ctx.runner.get('letter', job.id),
   });
 }
 
@@ -256,8 +265,50 @@ async function createJob(req, res, ctx, body) {
 function startAnalysis(req, res, ctx, id, body) {
   onlyKeys(body, []);
   const job = jobOr404(ctx, id);
-  const { run, started } = ctx.runner.start(job.id);
+  const { run, started } = ctx.runner.start('analyze', job.id);
   sendJson(res, started ? 202 : 200, { run });
+}
+
+// A draft needs an analysis to work from. One that is still running counts: the draft waits for it.
+function startLetter(req, res, ctx, id, body) {
+  onlyKeys(body, []);
+  const job = jobOr404(ctx, id);
+  if (!latestAnalysis(ctx.db, job.id) && !isActive(ctx.runner.get('analyze', job.id))) {
+    throw new HttpError(409, 'This job has not been analyzed yet. Analyze it first; the letter is built from the analysis.', { needsAnalysis: true });
+  }
+  const { run, started } = ctx.runner.start('letter', job.id);
+  sendJson(res, started ? 202 : 200, { run });
+}
+
+// Control characters other than tab and newline have no place in a letter.
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+
+// { body?, confirmed? }: CG's edited text and the ids of draft flags CG has confirmed.
+function saveLetterEdits(req, res, ctx, id, body) {
+  onlyKeys(body, ['body', 'confirmed']);
+  if (body.body === undefined && body.confirmed === undefined) throw new HttpError(400, 'Nothing to save.');
+  const letter = getLetter(ctx.db, Number(id));
+  if (!letter) throw new HttpError(404, 'There is no letter with that number.');
+
+  let text = letter.body;
+  if (body.body !== undefined) {
+    if (typeof body.body !== 'string') throw new HttpError(400, 'body must be text.');
+    text = body.body.replace(/\r\n?/g, '\n');
+    if (!text.trim()) throw new HttpError(400, 'The letter is empty. Write something or redraft it.');
+    if (text.length > MAX_LETTER_CHARS) throw new HttpError(400, `The letter can be at most ${MAX_LETTER_CHARS.toLocaleString('en-US')} characters.`);
+    if (CONTROL.test(text)) throw new HttpError(400, 'The letter contains control characters. Remove them and save again.');
+  }
+  let confirmed;
+  if (body.confirmed !== undefined) {
+    const ids = new Set(letter.flags.filter((f) => f.source === 'draft').map((f) => f.id));
+    const ok = Array.isArray(body.confirmed) && body.confirmed.length <= ids.size && body.confirmed.every((c) => typeof c === 'string' && ids.has(c));
+    if (!ok) throw new HttpError(400, 'confirmed must list flag ids from this letter.');
+    confirmed = body.confirmed;
+  }
+  if (latestLetter(ctx.db, letter.jobId).id !== letter.id) {
+    throw new HttpError(409, 'A newer draft of this letter exists. Reload the page to see it; your text was not saved.');
+  }
+  sendJson(res, 200, { letter: updateLetter(ctx.db, letter.id, { body: text, flags: recheckFlags(letter.flags, text, confirmed) }) });
 }
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -290,25 +341,41 @@ function updateApplication(req, res, ctx, id, body) {
   sendJson(res, 200, { application: saveApplication(ctx.db, job.id, changes) });
 }
 
-// Runs analyses in the background, one at a time (the local model handles one request at a time
-// anyway). The page polls the job to follow progress, so no request waits on the model.
+const isActive = (run) => run?.state === 'queued' || run?.state === 'running';
+
+// What each kind of background run does. run.stage is shown on the page while it runs.
+const TASK_RUNS = {
+  async analyze(ctx, job, run) {
+    const analysis = await analyzePosting({
+      posting: job.description,
+      profile: loadProfile(ctx.profileOptions),
+      fetch: ctx.llmFetch,
+      onProgress: (stage) => (run.stage = stage),
+    });
+    run.analysisId = saveAnalysis(ctx.db, job.id, analysis);
+  },
+  async letter(ctx, job, run) {
+    const analysis = latestAnalysis(ctx.db, job.id);
+    if (!analysis) {
+      throw new LlmError('There is no analysis to build the letter from (the analysis did not finish). Analyze the job, then draft again.', { kind: 'no_analysis' });
+    }
+    run.stage = 'draft';
+    const letter = await draftLetter({ profile: loadProfile(ctx.profileOptions), job, analysis, fetch: ctx.llmFetch });
+    run.letterId = saveLetter(ctx.db, job.id, letter);
+  },
+};
+
+// Runs analyses and letter drafts in the background, one at a time (the local model handles one
+// request at a time anyway). The page polls the job to follow progress, so no request waits on the model.
 function createRunner(ctx) {
   const runs = new Map();
   let queue = Promise.resolve();
 
-  async function execute(jobId, run) {
+  async function execute(kind, jobId, run) {
     run.state = 'running';
     run.startedAt = new Date().toISOString();
     try {
-      const job = getJob(ctx.db, jobId);
-      const profile = loadProfile(ctx.profileOptions);
-      const analysis = await analyzePosting({
-        posting: job.description,
-        profile,
-        fetch: ctx.llmFetch,
-        onProgress: (stage) => (run.stage = stage),
-      });
-      run.analysisId = saveAnalysis(ctx.db, jobId, analysis);
+      await TASK_RUNS[kind](ctx, getJob(ctx.db, jobId), run);
       run.state = 'done';
     } catch (err) {
       run.state = 'failed';
@@ -316,23 +383,26 @@ function createRunner(ctx) {
         run.error = { message: err.message, kind: err.kind, raw: err.raw, details: err.details };
       } else {
         console.error(err);
-        run.error = { message: 'The analysis failed on the server. Details are in the terminal.', kind: 'server', raw: null, details: [] };
+        const what = kind === 'letter' ? 'The letter draft' : 'The analysis';
+        run.error = { message: `${what} failed on the server. Details are in the terminal.`, kind: 'server', raw: null, details: [] };
       }
     }
     run.finishedAt = new Date().toISOString();
   }
 
   return {
-    get: (jobId) => runs.get(jobId) ?? null,
-    start(jobId) {
-      const current = runs.get(jobId);
-      if (current && (current.state === 'queued' || current.state === 'running')) return { run: current, started: false };
-      const run = { state: 'queued', stage: null, queuedAt: new Date().toISOString(), startedAt: null, finishedAt: null, error: null, analysisId: null };
-      runs.set(jobId, run);
-      queue = queue.then(() => execute(jobId, run));
+    get: (kind, jobId) => runs.get(`${kind}:${jobId}`) ?? null,
+    // kind is 'analyze' or 'letter'. A run already queued or running for the same job is reused.
+    start(kind, jobId) {
+      const key = `${kind}:${jobId}`;
+      const current = runs.get(key);
+      if (isActive(current)) return { run: current, started: false };
+      const run = { kind, state: 'queued', stage: null, queuedAt: new Date().toISOString(), startedAt: null, finishedAt: null, error: null, analysisId: null, letterId: null };
+      runs.set(key, run);
+      queue = queue.then(() => execute(kind, jobId, run));
       return { run, started: true };
     },
-    // Resolves when every queued analysis has finished (for tests).
+    // Resolves when every queued run has finished (for tests).
     idle: () => queue,
   };
 }

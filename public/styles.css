@@ -498,3 +498,81 @@ summary {
     margin-left: 0.5rem;
   }
 }
+
+/* Cover letter */
+
+button.secondary {
+  background: transparent;
+  color: var(--accent);
+}
+
+.actions button + button {
+  margin-left: 0.5rem;
+}
+
+.letter .model-line {
+  margin-top: 0;
+}
+
+.letter-body {
+  line-height: 1.55;
+}
+
+ul.flags {
+  padding-left: 0;
+}
+
+.flag {
+  list-style: none;
+  margin: 0 0 0.9rem;
+}
+
+.flag.style::before {
+  content: "! ";
+  color: var(--mid);
+  font-weight: 700;
+}
+
+.flag .quote,
+.flag > p {
+  margin-left: 4.9rem;
+}
+
+.flag > p {
+  margin-top: 0.2rem;
+  margin-bottom: 0.2rem;
+}
+
+.flag.confirmed .pill {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.flag label.confirm {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  margin: 0.2rem 0 0 4.9rem;
+  font-weight: 400;
+  font-size: 0.88rem;
+}
+
+.flag label.confirm input {
+  width: auto;
+}
+
+@media (max-width: 600px) {
+  .flag .quote,
+  .flag > p,
+  .flag label.confirm {
+    margin-left: 0;
+  }
+
+  .actions button {
+    margin: 0 0.5rem 0.5rem 0;
+  }
+
+  .actions button + button {
+    margin-left: 0;
+  }
+}

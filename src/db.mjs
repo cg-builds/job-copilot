@@ -101,6 +101,11 @@ const MIGRATIONS = [
   ALTER TABLE analyses ADD COLUMN summary TEXT NOT NULL DEFAULT '';
   ALTER TABLE analyses ADD COLUMN gaps_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(gaps_json));
   `,
+  `
+  -- Milestone 4: when CG last changed a letter's text (null while it is still the model's draft),
+  -- so the page can say the claim flags may be stale. updated_at also changes on confirmations.
+  ALTER TABLE letters ADD COLUMN edited_at TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -210,6 +215,46 @@ export function latestAnalysis(db, jobId) {
     gaps: JSON.parse(row.gaps_json),
     createdAt: row.created_at,
   };
+}
+
+function letterFrom(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    jobId: row.job_id,
+    model: row.model,
+    body: row.body,
+    flags: JSON.parse(row.flags_json),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    editedAt: row.edited_at,
+  };
+}
+
+// Stores a new draft; earlier drafts stay in the table. Returns the new letter id.
+export function saveLetter(db, jobId, { model, body, flags }) {
+  return Number(
+    db.prepare('INSERT INTO letters (job_id, model, body, flags_json) VALUES (?, ?, ?, ?)').run(jobId, model, body, JSON.stringify(flags)).lastInsertRowid,
+  );
+}
+
+export function getLetter(db, letterId) {
+  return letterFrom(db.prepare('SELECT * FROM letters WHERE id = ?').get(letterId));
+}
+
+// The draft the page shows: the newest one for the job, or null.
+export function latestLetter(db, jobId) {
+  return letterFrom(db.prepare('SELECT * FROM letters WHERE job_id = ? ORDER BY created_at DESC, id DESC LIMIT 1').get(jobId));
+}
+
+// Saves CG's edits and flag changes. edited_at only moves when the text really changed.
+export function updateLetter(db, letterId, { body, flags }) {
+  db.prepare(
+    `UPDATE letters SET body = ?, flags_json = ?, updated_at = ${NOW},
+       edited_at = CASE WHEN body = ? THEN edited_at ELSE ${NOW} END
+     WHERE id = ?`,
+  ).run(body, JSON.stringify(flags), body, letterId);
+  return getLetter(db, letterId);
 }
 
 // The tracker leaves these out of "follow-ups due": nothing to follow up on.

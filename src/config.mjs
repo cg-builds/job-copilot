@@ -21,4 +21,8 @@ export const CLAUDE = {
 export const TASKS = {
   extract: { provider: 'ollama', think: false },
   score: { provider: 'ollama', think: true },
+  letter: { provider: 'ollama', think: true },
 };
+
+// Cover letters: the style check flags anything longer than this many words.
+export const LETTER_MAX_WORDS = 350;

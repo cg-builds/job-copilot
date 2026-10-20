@@ -18,7 +18,8 @@ const fixture = (path) => readFileSync(new URL(`./fixtures/${path}`, import.meta
 
 // The fake local model. mode: ok (recorded replies for model.posting), down, missing, invalid.
 // While model.hold is a promise, chat replies wait for it (to catch a run in progress).
-const model = { mode: 'ok', posting: 'fullstack-northwind-long', hold: null };
+// model.editLetter can change the recorded letter JSON (to simulate an unsupported claim).
+const model = { mode: 'ok', posting: 'fullstack-northwind-long', hold: null, editLetter: null };
 async function llmFetch(url, init = {}) {
   if (model.mode === 'down') throw new TypeError('fetch failed');
   if (model.hold && url.endsWith('/api/chat')) await model.hold;
@@ -27,9 +28,11 @@ async function llmFetch(url, init = {}) {
     return new Response(JSON.stringify({ models }));
   }
   if (model.mode === 'missing') return new Response(JSON.stringify({ error: "model 'qwen3.8:27b' not found" }), { status: 404 });
-  const task = JSON.parse(init.body).format.properties.fit_score ? 'score' : 'extract';
+  const { properties } = JSON.parse(init.body).format;
+  const task = properties.claims ? 'letter' : properties.fit_score ? 'score' : 'extract';
   const reply = JSON.parse(fixture(`ollama/${model.posting}.${task}.json`));
   if (model.mode === 'invalid') reply.message.content = '{"title": ""}';
+  else if (task === 'letter' && model.editLetter) reply.message.content = JSON.stringify(model.editLetter(JSON.parse(reply.message.content)));
   return new Response(JSON.stringify(reply));
 }
 
@@ -45,10 +48,13 @@ async function getPage(url) {
   return { status: 404, headers: {}, body: '', url };
 }
 
+let db;
+
 before(async () => {
   emptyData = mkdtempSync(join(tmpdir(), 'job-copilot-server-'));
+  db = openDb(':memory:');
   server = createApp({
-    db: openDb(':memory:'),
+    db,
     profileOptions: { dataDir: emptyData, examplesDir: DEFAULT_EXAMPLES_DIR },
     llmFetch,
     getPage,
@@ -412,4 +418,144 @@ test('unknown jobs get a clean 404', async () => {
   assert.equal((await getJson('/api/jobs/424242')).status, 404);
   assert.equal((await call('POST', '/api/jobs/424242/analyze', {})).status, 404);
   assert.equal((await get('/api/jobs/abc')).status, 404);
+});
+
+// ---- Milestone 4: cover letters ----
+
+async function analyzed(name = 'fullstack-northwind-long') {
+  model.mode = 'ok';
+  model.posting = name;
+  const id = await addPasted(name);
+  await call('POST', `/api/jobs/${id}/analyze`, {});
+  await server.runner.idle();
+  return id;
+}
+
+async function drafted(name) {
+  const id = await analyzed(name);
+  assert.equal((await call('POST', `/api/jobs/${id}/letter`, {})).status, 202);
+  await server.runner.idle();
+  return { id, letter: (await getJson(`/api/jobs/${id}`)).body.letter };
+}
+
+test('a letter needs an analysis first, and says so', async () => {
+  model.mode = 'ok';
+  const id = await addPasted();
+  const res = await call('POST', `/api/jobs/${id}/letter`, {});
+  assert.equal(res.status, 409);
+  assert.equal(res.body.needsAnalysis, true);
+  assert.match(res.body.error, /not been analyzed yet/);
+  assert.equal((await getJson(`/api/jobs/${id}`)).body.letterRun, null);
+  assert.equal((await call('POST', '/api/jobs/424242/letter', {})).status, 404);
+  assert.equal((await call('POST', `/api/jobs/${id}/letter`, { tone: 'formal' })).status, 400);
+});
+
+test('a draft queued while the analysis runs starts right after it', async () => {
+  model.mode = 'ok';
+  model.posting = 'ai-engineer-lumenfield';
+  const id = await addPasted('ai-engineer-lumenfield');
+  let release;
+  model.hold = new Promise((resolve) => (release = resolve));
+  await call('POST', `/api/jobs/${id}/analyze`, {});
+  const queued = await call('POST', `/api/jobs/${id}/letter`, {});
+  assert.equal(queued.status, 202);
+  assert.equal(queued.body.run.state, 'queued');
+  assert.equal((await call('POST', `/api/jobs/${id}/letter`, {})).status, 200, 'a second start joins the first');
+  model.hold = null;
+  release();
+  await server.runner.idle();
+
+  const { run, letterRun, letter, analysis } = (await getJson(`/api/jobs/${id}`)).body;
+  assert.equal(run.state, 'done');
+  assert.equal(letterRun.state, 'done');
+  assert.equal(letterRun.stage, 'draft');
+  assert.equal(letterRun.letterId, letter.id);
+  assert.ok(analysis);
+  assert.equal(letter.model, 'ollama/qwen3.8:27b');
+  assert.match(letter.body, /^Dear .*Lumenfield/);
+  assert.match(letter.body, /\nJordan Avery$/);
+  assert.doesNotMatch(letter.body, /—/);
+  assert.deepEqual(letter.flags, []);
+  assert.equal(letter.editedAt, null);
+});
+
+test('redrafting keeps the earlier draft; the page gets the latest', async () => {
+  const { id, letter: first } = await drafted('wordpress-developer-cedar-quill');
+  await call('POST', `/api/jobs/${id}/letter`, {});
+  await server.runner.idle();
+  const latest = (await getJson(`/api/jobs/${id}`)).body.letter;
+  assert.ok(latest.id > first.id);
+  const rows = db.prepare('SELECT id FROM letters WHERE job_id = ? ORDER BY id').all(id).map((r) => r.id);
+  assert.deepEqual(rows, [first.id, latest.id]);
+
+  const stale = await call('PATCH', `/api/letters/${first.id}`, { body: 'Edited old draft' });
+  assert.equal(stale.status, 409);
+  assert.match(stale.body.error, /newer draft/);
+  assert.equal(db.prepare('SELECT body FROM letters WHERE id = ?').get(first.id).body, first.body, 'nothing saved');
+});
+
+test('unsupported claims are flagged and can be confirmed; saving reruns the style checks', async () => {
+  model.editLetter = (r) => ({
+    ...r,
+    paragraphs: [...r.paragraphs, 'I also ran a team of 9 engineers.'],
+    claims: [...r.claims, { claim: 'I ran a team of 9 engineers', resume_quote: 'Ran a team of 9 engineers' }],
+  });
+  const { letter } = await drafted('ai-engineer-lumenfield');
+  model.editLetter = null;
+  assert.deepEqual(letter.flags.map((f) => [f.id, f.kind, f.confirmed]), [['c1', 'claim', false], ['n1', 'number', false]]);
+  assert.match(letter.body, /I also ran a team of 9 engineers\./, 'flagged, not removed');
+
+  const edited = `${letter.body.replace('I also ran a team of 9 engineers.', 'I am glad to learn — fast.')}\n\n${'more '.repeat(400)}`;
+  const res = await call('PATCH', `/api/letters/${letter.id}`, { body: edited.replace(/\n/g, '\r\n'), confirmed: ['n1'] });
+  assert.equal(res.status, 200);
+  const saved = res.body.letter;
+  assert.equal(saved.body, edited, 'line endings are stored as newlines');
+  assert.ok(saved.editedAt);
+  assert.deepEqual(saved.flags.map((f) => [f.id, f.confirmed]), [['c1', false], ['n1', true], ['s-em-dash', undefined], ['s-length', undefined]]);
+
+  const fixed = await call('PATCH', `/api/letters/${letter.id}`, { body: letter.body.replace('I also ran a team of 9 engineers.', '') });
+  assert.deepEqual(fixed.body.letter.flags.map((f) => [f.id, f.confirmed]), [['c1', false], ['n1', true]], 'claim flags stay; style flags clear');
+  const unconfirm = await call('PATCH', `/api/letters/${letter.id}`, { confirmed: [] });
+  assert.equal(unconfirm.body.letter.flags.find((f) => f.id === 'n1').confirmed, false);
+});
+
+test('saving a letter validates every input', async () => {
+  const { letter } = await drafted('fullstack-northwind-long');
+  const cases = [
+    [{}, /Nothing to save/],
+    [{ body: 'Hi', extra: 1 }, /Unknown field: extra/],
+    [{ body: 42 }, /must be text/],
+    [{ body: '   \n ' }, /empty/],
+    [{ body: 'x'.repeat(10001) }, /at most 10,000 characters/],
+    [{ body: 'Dear team,\u0000' }, /control characters/],
+    [{ confirmed: 'n1' }, /flag ids/],
+    [{ confirmed: ['nope'] }, /flag ids/],
+    [{ confirmed: [1] }, /flag ids/],
+  ];
+  for (const [body, error] of cases) {
+    const res = await call('PATCH', `/api/letters/${letter.id}`, body);
+    assert.equal(res.status, 400, JSON.stringify(body).slice(0, 60));
+    assert.match(res.body.error, error);
+  }
+  assert.equal((await call('PATCH', '/api/letters/424242', { body: 'Hi' })).status, 404);
+  assert.equal((await call('PATCH', `/api/letters/${letter.id}`, { body: 'Hi' }, { origin: 'http://evil.example' })).status, 403);
+  assert.equal((await call('PATCH', `/api/letters/${letter.id}`, 'body=Hi', { 'content-type': 'application/x-www-form-urlencoded' })).status, 415);
+  assert.equal((await call('POST', `/api/letters/${letter.id}`, { body: 'Hi' })).status, 405);
+  assert.equal((await call('GET', `/api/jobs/${letter.jobId}/letter`)).status, 405);
+  const unchanged = db.prepare('SELECT body, edited_at FROM letters WHERE id = ?').get(letter.id);
+  assert.deepEqual({ ...unchanged }, { body: letter.body, edited_at: null });
+});
+
+test('a letter reply that fails validation twice is shown with the raw reply', async () => {
+  const id = await analyzed('fullstack-northwind-long');
+  model.mode = 'invalid';
+  await call('POST', `/api/jobs/${id}/letter`, {});
+  await server.runner.idle();
+  model.mode = 'ok';
+  const { letterRun, letter } = (await getJson(`/api/jobs/${id}`)).body;
+  assert.equal(letter, null);
+  assert.equal(letterRun.state, 'failed');
+  assert.equal(letterRun.error.kind, 'invalid_reply');
+  assert.equal(letterRun.error.raw, '{"title": ""}');
+  assert.ok(letterRun.error.details.length > 0);
 });

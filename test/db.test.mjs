@@ -3,7 +3,20 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { APPLICATION_STATUSES, SCHEMA_VERSION, migrate, openDb, schemaVersion } from '../src/db.mjs';
+import {
+  APPLICATION_STATUSES,
+  SCHEMA_VERSION,
+  addJob as storeJob,
+  findJobBySource,
+  getApplication,
+  getJob,
+  isFollowUpDue,
+  listJobs,
+  migrate,
+  openDb,
+  saveApplication,
+  schemaVersion,
+} from '../src/db.mjs';
 
 const TABLES = ['analyses', 'applications', 'job_sources', 'jobs', 'letters', 'source_fetches', 'sources_seen'];
 
@@ -100,4 +113,59 @@ test('deleting a job removes its sources, analyses, letters and tracker row', ()
 test('foreign keys are enforced', () => {
   const db = openDb(':memory:');
   assert.throws(() => db.prepare('INSERT INTO applications (job_id) VALUES (999)').run(), /FOREIGN KEY/);
+});
+
+test('the job list shows the latest score for each job', () => {
+  const db = openDb(':memory:');
+  const scored = storeJob(db, { description: 'Fictional AI posting\nMore text', source: 'paste' });
+  const plain = storeJob(db, { description: '\n\n  Fictional WordPress posting', source: 'link', url: 'https://example.com/job', externalId: 'https://example.com/job' });
+  const analysis = (score, at) =>
+    db
+      .prepare("INSERT INTO analyses (job_id, model, track, fit_score, fields_json, requirements_json, created_at) VALUES (?, 'fixture-model', 'ai', ?, '{}', '[]', ?)")
+      .run(scored, score, at);
+  analysis(40, '2026-10-01T10:00:00Z');
+  analysis(75, '2026-10-02T10:00:00Z');
+
+  const jobs = listJobs(db, { today: '2026-10-20' });
+  assert.deepEqual(jobs.map((j) => j.id), [plain, scored]);
+  const [first, second] = jobs;
+  assert.equal(second.fitScore, 75);
+  assert.equal(second.track, 'ai');
+  assert.equal(second.preview, 'Fictional AI posting');
+  assert.equal(first.fitScore, null);
+  assert.equal(first.preview, 'Fictional WordPress posting');
+  assert.equal(first.application, null);
+  assert.equal(first.followUpDue, false);
+});
+
+test('jobs are found again by source and id', () => {
+  const db = openDb(':memory:');
+  const id = storeJob(db, { description: 'Fictional', source: 'lever', externalId: 'acme/123', url: 'https://jobs.lever.co/acme/123' });
+  assert.equal(findJobBySource(db, 'lever', 'acme/123'), id);
+  assert.equal(findJobBySource(db, 'greenhouse', 'acme/123'), null);
+  assert.equal(findJobBySource(db, 'paste', null), null);
+  assert.deepEqual(getJob(db, id).sources.map((s) => [s.source, s.externalId]), [['lever', 'acme/123']]);
+  assert.equal(getJob(db, 999), null);
+});
+
+test('tracker entries are created, then updated field by field', () => {
+  const db = openDb(':memory:');
+  const id = storeJob(db, { description: 'Fictional' });
+  assert.equal(getApplication(db, id), null);
+  assert.equal(saveApplication(db, id, { notes: 'Looks good' }).status, 'saved');
+  const app = saveApplication(db, id, { status: 'applied', appliedOn: '2026-10-10' });
+  assert.equal(app.notes, 'Looks good');
+  assert.equal(app.appliedOn, '2026-10-10');
+  assert.throws(() => saveApplication(db, id, { status: 'ghosted' }), /CHECK constraint/);
+});
+
+test('a follow-up is due on or after its date unless the job is closed', () => {
+  const today = '2026-10-20';
+  assert.equal(isFollowUpDue({ status: 'applied', followUpOn: '2026-10-20' }, today), true);
+  assert.equal(isFollowUpDue({ status: 'saved', followUpOn: '2026-10-01' }, today), true);
+  assert.equal(isFollowUpDue({ status: 'applied', followUpOn: '2026-10-21' }, today), false);
+  assert.equal(isFollowUpDue({ status: 'applied', followUpOn: null }, today), false);
+  assert.equal(isFollowUpDue({ status: 'rejected', followUpOn: '2026-10-01' }, today), false);
+  assert.equal(isFollowUpDue({ status: 'withdrawn', followUpOn: '2026-10-01' }, today), false);
+  assert.equal(isFollowUpDue(null, today), false);
 });

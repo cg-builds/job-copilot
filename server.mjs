@@ -1,14 +1,40 @@
 // Starts the local web app at http://127.0.0.1:8090 (npm start). Never listens on other interfaces.
+// npm start -- --example uses the fictional example profile and an in-memory database (for demos).
 import { createServer } from 'node:http';
+import { mkdtempSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDb, schemaVersion } from './src/db.mjs';
-import { loadProfile } from './src/profile.mjs';
+import { analyzePosting } from './src/analyze.mjs';
+import { OLLAMA } from './src/config.mjs';
+import {
+  APPLICATION_STATUSES,
+  addJob,
+  findJobBySource,
+  getApplication,
+  getJob,
+  latestAnalysis,
+  listJobs,
+  openDb,
+  saveAnalysis,
+  saveApplication,
+  schemaVersion,
+} from './src/db.mjs';
+import { FetchError, MAX_POSTING_TEXT, describeLink, fetchPosting, httpGet } from './src/fetch-posting.mjs';
+import { checkOllama } from './src/llm/ollama.mjs';
+import { LlmError } from './src/llm/schema.mjs';
+import { DEFAULT_EXAMPLES_DIR, loadProfile } from './src/profile.mjs';
 
 export const HOST = '127.0.0.1';
 export const PORT = 8090;
 const PUBLIC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
+
+// Write requests carry at most a pasted posting plus JSON overhead.
+export const MAX_BODY_BYTES = 256 * 1024;
+const MIN_PASTE_CHARS = 40;
+const MAX_URL_CHARS = 2048;
+const MAX_NOTES_CHARS = 10000;
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -29,38 +55,286 @@ const BASE_HEADERS = {
   'Cache-Control': 'no-store',
 };
 
-export function createApp({ db, profileOptions = {}, publicDir = PUBLIC_DIR }) {
-  const ctx = { db, profileOptions, publicDir };
-  return createServer(async (req, res) => {
+class HttpError extends Error {
+  constructor(status, message, extra = {}) {
+    super(message);
+    this.status = status;
+    this.extra = extra;
+  }
+}
+
+function localDate(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// llmFetch, getPage and today are for tests: recorded model replies, recorded pages, a fixed date.
+export function createApp({ db, profileOptions = {}, publicDir = PUBLIC_DIR, llmFetch, getPage = httpGet, today = () => localDate() }) {
+  const ctx = { db, profileOptions, publicDir, llmFetch, getPage, today };
+  ctx.runner = createRunner(ctx);
+  const server = createServer(async (req, res) => {
     try {
       await handle(req, res, ctx);
     } catch (err) {
+      if (err instanceof HttpError) {
+        if (err.status === 413) res.setHeader('Connection', 'close');
+        return sendJson(res, err.status, { error: err.message, ...err.extra });
+      }
       console.error(err);
       if (res.headersSent) res.end();
       else sendJson(res, 500, { error: 'Something went wrong on the server. Details are in the terminal.' });
     }
   });
+  server.runner = ctx.runner;
+  return server;
 }
+
+const ROUTES = [
+  [/^\/api\/health$/, { GET: health }],
+  [/^\/api\/profile$/, { GET: (req, res, ctx) => sendJson(res, 200, loadProfile(ctx.profileOptions)) }],
+  [/^\/api\/ollama$/, { GET: ollamaStatus }],
+  [/^\/api\/jobs$/, { GET: jobList, POST: createJob }],
+  [/^\/api\/jobs\/(\d{1,12})$/, { GET: jobDetail }],
+  [/^\/api\/jobs\/(\d{1,12})\/analyze$/, { POST: startAnalysis }],
+  [/^\/api\/jobs\/(\d{1,12})\/application$/, { PATCH: updateApplication }],
+];
 
 async function handle(req, res, ctx) {
   if (!ALLOWED_HOSTNAMES.has(hostnameOf(req.headers.host))) {
     return sendJson(res, 403, { error: `This app only answers on ${HOST}.` });
   }
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.setHeader('Allow', 'GET, HEAD');
-    return sendJson(res, 405, { error: 'Method not allowed.' });
-  }
 
   const { pathname } = new URL(req.url, `http://${HOST}`);
-  if (pathname === '/api/health') return sendJson(res, 200, { ok: true, schemaVersion: schemaVersion(ctx.db) });
-  if (pathname === '/api/profile') return sendJson(res, 200, loadProfile(ctx.profileOptions));
-  if (pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'Not found.' });
-  return serveStatic(res, pathname, ctx.publicDir);
+  const route = ROUTES.find(([pattern]) => pattern.test(pathname));
+  if (!route) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, ['GET', 'HEAD']);
+    if (pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'Not found.' });
+    return serveStatic(res, pathname, ctx.publicDir);
+  }
+
+  const [pattern, methods] = route;
+  const method = req.method === 'HEAD' ? 'GET' : req.method;
+  const handler = methods[method];
+  if (!handler) {
+    const allowed = Object.keys(methods).flatMap((m) => (m === 'GET' ? ['GET', 'HEAD'] : [m]));
+    return methodNotAllowed(res, allowed);
+  }
+  const params = pattern.exec(pathname).slice(1);
+  if (method === 'GET') return handler(req, res, ctx, ...params);
+
+  if (!sameOrigin(req)) throw new HttpError(403, 'Refused: this request did not come from the Job Copilot page.');
+  const body = await readJsonBody(req);
+  return handler(req, res, ctx, ...params, body);
+}
+
+function methodNotAllowed(res, allowed) {
+  res.setHeader('Allow', allowed.join(', '));
+  return sendJson(res, 405, { error: 'Method not allowed.' });
 }
 
 function hostnameOf(host = '') {
   const match = /^(\[[^\]]+\]|[^:]+)(?::\d+)?$/.exec(host);
   return match ? match[1].toLowerCase() : '';
+}
+
+// Write requests must come from this app's own page: same scheme, host and port.
+function sameOrigin(req) {
+  const site = req.headers['sec-fetch-site'];
+  if (site !== undefined && site !== 'same-origin') return false;
+  const source = req.headers.origin ?? req.headers.referer;
+  if (!source) return false;
+  let url;
+  try {
+    url = new URL(source);
+  } catch {
+    return false;
+  }
+  return url.protocol === 'http:' && ALLOWED_HOSTNAMES.has(url.hostname) && Number(url.port || 80) === req.socket.localPort;
+}
+
+async function readJsonBody(req) {
+  const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/json') throw new HttpError(415, 'Send JSON with Content-Type: application/json.');
+  const tooBig = () => new HttpError(413, `The request is larger than ${MAX_BODY_BYTES / 1024} KB.`);
+  if (Number(req.headers['content-length']) > MAX_BODY_BYTES) throw tooBig();
+
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw tooBig();
+    chunks.push(chunk);
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new HttpError(400, 'The request body is not valid JSON.');
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new HttpError(400, 'The request body must be a JSON object.');
+  return body;
+}
+
+function onlyKeys(body, allowed) {
+  const extra = Object.keys(body).filter((k) => !allowed.includes(k));
+  if (extra.length) throw new HttpError(400, `Unknown field: ${extra.join(', ')}.`);
+}
+
+function jobOr404(ctx, id) {
+  const job = getJob(ctx.db, Number(id));
+  if (!job) throw new HttpError(404, 'There is no job with that number.');
+  return job;
+}
+
+function health(req, res, ctx) {
+  sendJson(res, 200, { ok: true, schemaVersion: schemaVersion(ctx.db) });
+}
+
+async function ollamaStatus(req, res, ctx) {
+  sendJson(res, 200, { model: OLLAMA.model, ...(await checkOllama({ url: OLLAMA.url, model: OLLAMA.model, fetch: ctx.llmFetch })) });
+}
+
+function jobList(req, res, ctx) {
+  const today = ctx.today();
+  sendJson(res, 200, { today, jobs: listJobs(ctx.db, { today }) });
+}
+
+function jobDetail(req, res, ctx, id) {
+  const job = jobOr404(ctx, id);
+  sendJson(res, 200, {
+    job,
+    analysis: latestAnalysis(ctx.db, job.id),
+    application: getApplication(ctx.db, job.id),
+    run: ctx.runner.get(job.id),
+  });
+}
+
+// { text } stores a pasted posting; { url } fetches it first. The same link added twice opens
+// the job already stored instead of making a copy.
+async function createJob(req, res, ctx, body) {
+  onlyKeys(body, ['text', 'url']);
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  const url = typeof body.url === 'string' ? body.url.trim() : '';
+  if ((body.text !== undefined && typeof body.text !== 'string') || (body.url !== undefined && typeof body.url !== 'string')) {
+    throw new HttpError(400, 'text and url must be text.');
+  }
+  if (text && url) throw new HttpError(400, 'Send either a link or pasted text, not both.');
+  if (!text && !url) throw new HttpError(400, 'Paste the posting text or a link to it.');
+
+  if (text) {
+    if (text.length < MIN_PASTE_CHARS) throw new HttpError(400, 'That is too short to be a job posting. Paste the whole posting.');
+    if (text.length > MAX_POSTING_TEXT) throw new HttpError(400, `That is longer than ${MAX_POSTING_TEXT.toLocaleString('en-US')} characters. Paste just the posting.`);
+    const id = addJob(ctx.db, { description: text, source: 'paste' });
+    return sendJson(res, 201, { job: getJob(ctx.db, id), existing: false });
+  }
+
+  if (url.length > MAX_URL_CHARS) throw new HttpError(400, 'That link is too long.');
+  try {
+    const link = describeLink(url);
+    const known = findJobBySource(ctx.db, link.source, link.externalId);
+    if (known) return sendJson(res, 200, { job: getJob(ctx.db, known), existing: true });
+
+    const posting = await fetchPosting(link.url, { get: ctx.getPage });
+    const again = findJobBySource(ctx.db, posting.source, posting.externalId);
+    if (again) return sendJson(res, 200, { job: getJob(ctx.db, again), existing: true });
+    const id = addJob(ctx.db, {
+      description: posting.text,
+      title: posting.title,
+      company: posting.company,
+      location: posting.location,
+      url: posting.url,
+      source: posting.source,
+      externalId: posting.externalId,
+    });
+    return sendJson(res, 201, { job: getJob(ctx.db, id), existing: false });
+  } catch (err) {
+    if (err instanceof FetchError) throw new HttpError(422, err.message, { kind: err.kind, askForText: true });
+    throw err;
+  }
+}
+
+function startAnalysis(req, res, ctx, id, body) {
+  onlyKeys(body, []);
+  const job = jobOr404(ctx, id);
+  const { run, started } = ctx.runner.start(job.id);
+  sendJson(res, started ? 202 : 200, { run });
+}
+
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function checkDate(value, field) {
+  if (value === null || value === '') return null;
+  const m = typeof value === 'string' ? DATE.exec(value) : null;
+  const [y, mo, d] = m ? m.slice(1).map(Number) : [];
+  const real = m && y >= 2000 && y <= 2100 && new Date(Date.UTC(y, mo - 1, d)).getUTCDate() === d && mo >= 1 && mo <= 12;
+  if (!real) throw new HttpError(400, `${field} must be a date like 2026-10-20, or empty.`);
+  return value;
+}
+
+function updateApplication(req, res, ctx, id, body) {
+  onlyKeys(body, ['status', 'appliedOn', 'followUpOn', 'notes']);
+  if (!Object.keys(body).length) throw new HttpError(400, 'Nothing to save.');
+  const changes = {};
+  if (body.status !== undefined) {
+    if (!APPLICATION_STATUSES.includes(body.status)) throw new HttpError(400, `status must be one of ${APPLICATION_STATUSES.join(', ')}.`);
+    changes.status = body.status;
+  }
+  if (body.appliedOn !== undefined) changes.appliedOn = checkDate(body.appliedOn, 'Applied date');
+  if (body.followUpOn !== undefined) changes.followUpOn = checkDate(body.followUpOn, 'Follow-up date');
+  if (body.notes !== undefined) {
+    if (typeof body.notes !== 'string') throw new HttpError(400, 'notes must be text.');
+    if (body.notes.length > MAX_NOTES_CHARS) throw new HttpError(400, `Notes can be at most ${MAX_NOTES_CHARS.toLocaleString('en-US')} characters.`);
+    changes.notes = body.notes;
+  }
+  const job = jobOr404(ctx, id);
+  sendJson(res, 200, { application: saveApplication(ctx.db, job.id, changes) });
+}
+
+// Runs analyses in the background, one at a time (the local model handles one request at a time
+// anyway). The page polls the job to follow progress, so no request waits on the model.
+function createRunner(ctx) {
+  const runs = new Map();
+  let queue = Promise.resolve();
+
+  async function execute(jobId, run) {
+    run.state = 'running';
+    run.startedAt = new Date().toISOString();
+    try {
+      const job = getJob(ctx.db, jobId);
+      const profile = loadProfile(ctx.profileOptions);
+      const analysis = await analyzePosting({
+        posting: job.description,
+        profile,
+        fetch: ctx.llmFetch,
+        onProgress: (stage) => (run.stage = stage),
+      });
+      run.analysisId = saveAnalysis(ctx.db, jobId, analysis);
+      run.state = 'done';
+    } catch (err) {
+      run.state = 'failed';
+      if (err instanceof LlmError) {
+        run.error = { message: err.message, kind: err.kind, raw: err.raw, details: err.details };
+      } else {
+        console.error(err);
+        run.error = { message: 'The analysis failed on the server. Details are in the terminal.', kind: 'server', raw: null, details: [] };
+      }
+    }
+    run.finishedAt = new Date().toISOString();
+  }
+
+  return {
+    get: (jobId) => runs.get(jobId) ?? null,
+    start(jobId) {
+      const current = runs.get(jobId);
+      if (current && (current.state === 'queued' || current.state === 'running')) return { run: current, started: false };
+      const run = { state: 'queued', stage: null, queuedAt: new Date().toISOString(), startedAt: null, finishedAt: null, error: null, analysisId: null };
+      runs.set(jobId, run);
+      queue = queue.then(() => execute(jobId, run));
+      return { run, started: true };
+    },
+    // Resolves when every queued analysis has finished (for tests).
+    idle: () => queue,
+  };
 }
 
 async function serveStatic(res, pathname, publicDir) {
@@ -103,14 +377,18 @@ function sendText(res, status, text) {
 }
 
 if (import.meta.main) {
+  const example = process.argv.includes('--example');
   let db;
   try {
-    db = openDb();
+    db = openDb(example ? ':memory:' : undefined);
   } catch (err) {
     console.error(`Could not open the database: ${err.message}`);
     process.exit(1);
   }
-  const server = createApp({ db });
+  // In example mode the data directory is a new empty folder, so data/ is never read and the
+  // fictional profile in examples/ is used.
+  const profileOptions = example ? { dataDir: mkdtempSync(join(tmpdir(), 'job-copilot-example-')), examplesDir: DEFAULT_EXAMPLES_DIR } : {};
+  const server = createApp({ db, profileOptions });
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
       console.error(`Port ${PORT} is already in use. Close the other program using it (maybe another copy of Job Copilot) and try again.`);
@@ -119,5 +397,8 @@ if (import.meta.main) {
     }
     process.exit(1);
   });
-  server.listen(PORT, HOST, () => console.log(`Job Copilot is running at http://${HOST}:${PORT} (press Ctrl+C to stop)`));
+  server.listen(PORT, HOST, () => {
+    console.log(`Job Copilot is running at http://${HOST}:${PORT} (press Ctrl+C to stop)`);
+    if (example) console.log('Example mode: fictional example profile, in-memory database. Nothing is saved.');
+  });
 }

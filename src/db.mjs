@@ -211,3 +211,96 @@ export function latestAnalysis(db, jobId) {
     createdAt: row.created_at,
   };
 }
+
+// The tracker leaves these out of "follow-ups due": nothing to follow up on.
+const CLOSED_STATUSES = new Set(['rejected', 'withdrawn']);
+
+export function isFollowUpDue(application, today) {
+  return Boolean(application?.followUpOn && application.followUpOn <= today && !CLOSED_STATUSES.has(application.status));
+}
+
+function firstLine(text) {
+  const line = text.split(/\r?\n/).find((l) => l.trim()) ?? '';
+  return line.trim().slice(0, 120);
+}
+
+function applicationFrom(row) {
+  if (!row || row.status == null) return null;
+  return { status: row.status, appliedOn: row.applied_on, followUpOn: row.follow_up_on, notes: row.notes, updatedAt: row.updated_at };
+}
+
+// Every job, newest first, with its latest fit score and tracker entry. today is YYYY-MM-DD.
+export function listJobs(db, { today }) {
+  const rows = db
+    .prepare(
+      `SELECT j.id, j.title, j.company, j.location, j.url, j.created_at, substr(j.description, 1, 400) AS start,
+              a.fit_score, a.track, a.created_at AS analyzed_at,
+              ap.status, ap.applied_on, ap.follow_up_on, ap.notes, ap.updated_at
+       FROM jobs j
+       LEFT JOIN analyses a ON a.id = (SELECT id FROM analyses WHERE job_id = j.id ORDER BY created_at DESC, id DESC LIMIT 1)
+       LEFT JOIN applications ap ON ap.job_id = j.id
+       ORDER BY j.created_at DESC, j.id DESC`,
+    )
+    .all();
+  return rows.map((r) => {
+    const application = applicationFrom(r);
+    return {
+      id: r.id,
+      title: r.title,
+      company: r.company,
+      location: r.location,
+      url: r.url,
+      preview: firstLine(r.start),
+      createdAt: r.created_at,
+      fitScore: r.fit_score,
+      track: r.track,
+      analyzedAt: r.analyzed_at,
+      application,
+      followUpDue: isFollowUpDue(application, today),
+    };
+  });
+}
+
+// One job with its description and every source it came from, or null.
+export function getJob(db, jobId) {
+  const row = db.prepare('SELECT * FROM jobs WHERE id = ?').get(jobId);
+  if (!row) return null;
+  const sources = db
+    .prepare('SELECT source, external_id, url, found_at FROM job_sources WHERE job_id = ? ORDER BY id')
+    .all(jobId)
+    .map((s) => ({ source: s.source, externalId: s.external_id, url: s.url, foundAt: s.found_at }));
+  return {
+    id: row.id,
+    title: row.title,
+    company: row.company,
+    location: row.location,
+    url: row.url,
+    description: row.description,
+    preview: firstLine(row.description),
+    createdAt: row.created_at,
+    sources,
+  };
+}
+
+// The job already stored for this source and id (a Greenhouse job, a Lever posting, a link), or null.
+export function findJobBySource(db, source, externalId) {
+  if (externalId == null) return null;
+  return db.prepare('SELECT job_id FROM job_sources WHERE source = ? AND external_id = ?').get(source, externalId)?.job_id ?? null;
+}
+
+export function getApplication(db, jobId) {
+  return applicationFrom(db.prepare('SELECT * FROM applications WHERE job_id = ?').get(jobId));
+}
+
+// Creates or updates the tracker entry. changes holds any of status, appliedOn, followUpOn, notes;
+// fields left out keep their value. Input is validated by the caller.
+export function saveApplication(db, jobId, changes) {
+  const current = getApplication(db, jobId) ?? { status: 'saved', appliedOn: null, followUpOn: null, notes: '' };
+  const next = { ...current, ...changes };
+  db.prepare(
+    `INSERT INTO applications (job_id, status, applied_on, follow_up_on, notes) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (job_id) DO UPDATE SET status = excluded.status, applied_on = excluded.applied_on,
+       follow_up_on = excluded.follow_up_on, notes = excluded.notes, updated_at = ${NOW}`,
+  ).run(jobId, next.status, next.appliedOn, next.followUpOn, next.notes);
+  return getApplication(db, jobId);
+}

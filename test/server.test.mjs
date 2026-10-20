@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
@@ -12,9 +12,48 @@ let server;
 let port;
 let emptyData;
 
+const TODAY = '2026-10-20';
+const posting = (name) => readFileSync(new URL(`../examples/postings/${name}.md`, import.meta.url), 'utf8');
+const fixture = (path) => readFileSync(new URL(`./fixtures/${path}`, import.meta.url), 'utf8');
+
+// The fake local model. mode: ok (recorded replies for model.posting), down, missing, invalid.
+// While model.hold is a promise, chat replies wait for it (to catch a run in progress).
+const model = { mode: 'ok', posting: 'fullstack-northwind-long', hold: null };
+async function llmFetch(url, init = {}) {
+  if (model.mode === 'down') throw new TypeError('fetch failed');
+  if (model.hold && url.endsWith('/api/chat')) await model.hold;
+  if (url.endsWith('/api/tags')) {
+    const models = model.mode === 'missing' ? [{ name: 'tiny:latest', model: 'tiny:latest' }] : [{ name: 'qwen3.8:27b', model: 'qwen3.8:27b' }];
+    return new Response(JSON.stringify({ models }));
+  }
+  if (model.mode === 'missing') return new Response(JSON.stringify({ error: "model 'qwen3.8:27b' not found" }), { status: 404 });
+  const task = JSON.parse(init.body).format.properties.fit_score ? 'score' : 'extract';
+  const reply = JSON.parse(fixture(`ollama/${model.posting}.${task}.json`));
+  if (model.mode === 'invalid') reply.message.content = '{"title": ""}';
+  return new Response(JSON.stringify(reply));
+}
+
+// Recorded pages instead of the network.
+const LEVER_URL = 'https://jobs.lever.co/harborlanefictional/0f1e2d3c-4b5a-4968-8776-655443322110';
+const LEVER_API = 'https://api.lever.co/v0/postings/harborlanefictional/0f1e2d3c-4b5a-4968-8776-655443322110';
+const LOGIN_URL = 'https://portal.example.com/jobs/9';
+const pages = [];
+async function getPage(url) {
+  pages.push(url);
+  if (url === LEVER_API) return { status: 200, headers: { 'content-type': 'application/json' }, body: fixture('links/lever-posting.json'), url };
+  if (url === LOGIN_URL) return { status: 200, headers: { 'content-type': 'text/html' }, body: fixture('links/login-wall.html'), url };
+  return { status: 404, headers: {}, body: '', url };
+}
+
 before(async () => {
   emptyData = mkdtempSync(join(tmpdir(), 'job-copilot-server-'));
-  server = createApp({ db: openDb(':memory:'), profileOptions: { dataDir: emptyData, examplesDir: DEFAULT_EXAMPLES_DIR } });
+  server = createApp({
+    db: openDb(':memory:'),
+    profileOptions: { dataDir: emptyData, examplesDir: DEFAULT_EXAMPLES_DIR },
+    llmFetch,
+    getPage,
+    today: () => TODAY,
+  });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = server.address().port;
 });
@@ -100,4 +139,277 @@ test('only GET and HEAD are allowed', async () => {
   const head = await get('/', { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(head.body, '');
+});
+
+// ---- Milestone 3: write endpoints, jobs, analysis and tracker ----
+
+// A JSON request that looks like it came from the app's own page unless the headers say otherwise.
+// A header set to null is left out.
+function call(method, path, body, headers = {}) {
+  const payload = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
+  const all = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json', ...headers };
+  for (const [k, v] of Object.entries(all)) if (v === null) delete all[k];
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path, method, headers: all }, (res) => {
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => (text += chunk));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: text ? JSON.parse(text) : null }));
+    });
+    req.on('error', reject);
+    req.end(payload);
+  });
+}
+
+async function getJson(path) {
+  const res = await get(path);
+  return { status: res.status, body: JSON.parse(res.body) };
+}
+
+async function addPasted(name = 'fullstack-northwind-long') {
+  const res = await call('POST', '/api/jobs', { text: posting(name) });
+  assert.equal(res.status, 201);
+  return res.body.job.id;
+}
+
+test('write requests from other sites or without an origin are refused', async () => {
+  const body = { text: posting('ai-engineer-lumenfield') };
+  for (const headers of [
+    { origin: null },
+    { origin: 'http://evil.example' },
+    { origin: `http://127.0.0.1:${port + 1}` },
+    { origin: `https://127.0.0.1:${port}` },
+    { origin: 'null' },
+    { origin: null, referer: 'http://evil.example/page' },
+    { 'sec-fetch-site': 'cross-site' },
+    { 'sec-fetch-site': 'same-site' },
+  ]) {
+    const res = await call('POST', '/api/jobs', body, headers);
+    assert.equal(res.status, 403, JSON.stringify(headers));
+  }
+  assert.equal((await getJson('/api/jobs')).body.jobs.length, 0);
+
+  const viaReferer = await call('POST', '/api/jobs', body, { origin: null, referer: `http://localhost:${port}/#/add`, 'sec-fetch-site': 'same-origin' });
+  assert.equal(viaReferer.status, 201);
+});
+
+test('write requests must be JSON objects within the size limit', async () => {
+  assert.equal((await call('POST', '/api/jobs', 'text=hello', { 'content-type': 'application/x-www-form-urlencoded' })).status, 415);
+  assert.equal((await call('POST', '/api/jobs', '{"text": "x"}', { 'content-type': 'text/plain' })).status, 415);
+  assert.equal((await call('POST', '/api/jobs', '{not json')).status, 400);
+  assert.equal((await call('POST', '/api/jobs', '[1, 2]')).status, 400);
+  const huge = await call('POST', '/api/jobs', { text: 'x'.repeat(300 * 1024) });
+  assert.equal(huge.status, 413);
+  assert.match(huge.body.error, /larger than 256 KB/);
+});
+
+test('adding a job validates its input', async () => {
+  const cases = [
+    [{}, /Paste the posting text or a link/],
+    [{ text: '   ' }, /Paste the posting text or a link/],
+    [{ text: 'Too short' }, /too short/],
+    [{ text: 'x'.repeat(100001) }, /longer than 100,000/],
+    [{ text: 42 }, /must be text/],
+    [{ text: posting('ai-engineer-lumenfield'), url: LEVER_URL }, /not both/],
+    [{ text: posting('ai-engineer-lumenfield'), title: 'Extra' }, /Unknown field: title/],
+    [{ url: `https://example.com/${'a'.repeat(2050)}` }, /too long/],
+  ];
+  for (const [body, error] of cases) {
+    const res = await call('POST', '/api/jobs', body);
+    assert.equal(res.status, 400, JSON.stringify(body).slice(0, 60));
+    assert.match(res.body.error, error);
+  }
+});
+
+test('only the listed methods are allowed on each route', async () => {
+  const res = await call('PATCH', '/api/jobs', {});
+  assert.equal(res.status, 405);
+  assert.equal(res.headers.allow, 'GET, HEAD, POST');
+  assert.equal((await call('GET', '/api/jobs/1/analyze')).status, 405);
+  assert.equal((await call('POST', '/api/jobs/1/application', {})).headers.allow, 'PATCH');
+});
+
+test('a pasted job is analyzed in the background and its score shows in the list', async () => {
+  model.mode = 'ok';
+  model.posting = 'fullstack-northwind-long';
+  const id = await addPasted();
+
+  let list = (await getJson('/api/jobs')).body;
+  assert.equal(list.today, TODAY);
+  const listed = list.jobs.find((j) => j.id === id);
+  assert.equal(listed.fitScore, null);
+  assert.equal(listed.application, null);
+  assert.ok(listed.preview.length > 0);
+
+  let release;
+  model.hold = new Promise((resolve) => (release = resolve));
+  const started = await call('POST', `/api/jobs/${id}/analyze`, {});
+  assert.equal(started.status, 202);
+  assert.equal(started.body.run.state, 'queued');
+  const running = (await getJson(`/api/jobs/${id}`)).body.run;
+  assert.equal(running.state, 'running');
+  assert.equal(running.stage, 'extract');
+  const again = await call('POST', `/api/jobs/${id}/analyze`, {});
+  assert.equal(again.status, 200, 'a second start while running joins the first');
+  model.hold = null;
+  release();
+  await server.runner.idle();
+
+  const detail = (await getJson(`/api/jobs/${id}`)).body;
+  assert.equal(detail.run.state, 'done');
+  assert.equal(detail.run.stage, 'score');
+  assert.equal(detail.analysis.model, 'ollama/qwen3.8:27b');
+  assert.deepEqual(detail.analysis.fields.models, { extract: 'ollama/qwen3.8:27b', score: 'ollama/qwen3.8:27b' });
+  assert.equal(detail.analysis.fields.location, null, 'no location stated, none guessed');
+  assert.equal(detail.analysis.fields.salary_text, null, 'no salary stated, none guessed');
+  assert.ok(detail.analysis.fields.trimmed.removed.includes('Benefits'));
+  assert.ok(detail.analysis.requirements.every((r) => 'evidenceFound' in r));
+  assert.deepEqual(detail.job.sources.map((s) => s.source), ['paste']);
+  assert.equal(detail.job.title, detail.analysis.fields.title);
+
+  list = (await getJson('/api/jobs')).body;
+  assert.equal(list.jobs.find((j) => j.id === id).fitScore, detail.analysis.fitScore);
+  assert.equal(list.jobs.find((j) => j.id === id).track, 'wordpress');
+});
+
+test('a reply that fails validation twice is shown with the raw reply', async () => {
+  model.mode = 'invalid';
+  const id = await addPasted();
+  await call('POST', `/api/jobs/${id}/analyze`, {});
+  await server.runner.idle();
+  const { run, analysis } = (await getJson(`/api/jobs/${id}`)).body;
+  assert.equal(analysis, null);
+  assert.equal(run.state, 'failed');
+  assert.equal(run.error.kind, 'invalid_reply');
+  assert.equal(run.error.raw, '{"title": ""}');
+  assert.match(run.error.message, /after one retry/);
+  assert.ok(run.error.details.length > 0);
+});
+
+test('Ollama not running or the model not pulled is explained, nothing crashes', async () => {
+  model.mode = 'down';
+  let status = (await getJson('/api/ollama')).body;
+  assert.equal(status.running, false);
+  assert.match(status.message, /Ollama is not running/);
+
+  const id = await addPasted();
+  await call('POST', `/api/jobs/${id}/analyze`, {});
+  await server.runner.idle();
+  let run = (await getJson(`/api/jobs/${id}`)).body.run;
+  assert.equal(run.state, 'failed');
+  assert.equal(run.error.kind, 'unavailable');
+  assert.match(run.error.message, /Start Ollama/);
+
+  model.mode = 'missing';
+  status = (await getJson('/api/ollama')).body;
+  assert.equal(status.running, true);
+  assert.equal(status.modelInstalled, false);
+  assert.match(status.message, /ollama pull qwen3\.8:27b/);
+  await call('POST', `/api/jobs/${id}/analyze`, {});
+  await server.runner.idle();
+  run = (await getJson(`/api/jobs/${id}`)).body.run;
+  assert.equal(run.error.kind, 'model_missing');
+
+  model.mode = 'ok';
+  assert.equal((await getJson('/api/ollama')).body.modelInstalled, true);
+  assert.equal((await getJson('/api/health')).status, 200);
+});
+
+test('a Lever link is fetched once; adding it again opens the stored job', async () => {
+  const first = await call('POST', '/api/jobs', { url: `${LEVER_URL}/apply` });
+  assert.equal(first.status, 201);
+  assert.equal(first.body.existing, false);
+  assert.equal(first.body.job.title, 'WordPress Developer');
+  assert.equal(first.body.job.location, 'Riverton, NY');
+  assert.deepEqual(first.body.job.sources.map((s) => s.source), ['lever']);
+  assert.match(first.body.job.description, /Salary range: 95,000 to 120,000 USD/);
+
+  const fetched = pages.length;
+  const second = await call('POST', '/api/jobs', { url: LEVER_URL });
+  assert.equal(second.status, 200);
+  assert.equal(second.body.existing, true);
+  assert.equal(second.body.job.id, first.body.job.id);
+  assert.equal(pages.length, fetched, 'no second fetch');
+});
+
+test('links that cannot be read ask for pasted text', async () => {
+  const fetched = pages.length;
+  const cases = [
+    ['https://www.linkedin.com/jobs/view/123', 'forbidden_site'],
+    ['http://127.0.0.1:8090/api/jobs', 'blocked_address'],
+    ['http://169.254.169.254/latest/meta-data/', 'blocked_address'],
+    ['file:///C:/Windows/win.ini', 'bad_url'],
+  ];
+  for (const [url, kind] of cases) {
+    const res = await call('POST', '/api/jobs', { url });
+    assert.equal(res.status, 422, url);
+    assert.equal(res.body.kind, kind, url);
+    assert.equal(res.body.askForText, true);
+  }
+  assert.equal(pages.length, fetched, 'none of these were fetched');
+
+  const login = await call('POST', '/api/jobs', { url: LOGIN_URL });
+  assert.equal(login.status, 422);
+  assert.equal(login.body.kind, 'login');
+  assert.match(login.body.error, /paste it instead/);
+});
+
+test('the tracker validates and saves status, dates and notes', async () => {
+  const id = await addPasted('ai-engineer-lumenfield');
+  const path = `/api/jobs/${id}/application`;
+  const bad = [
+    [{}, /Nothing to save/],
+    [{ status: 'ghosted' }, /status must be one of/],
+    [{ appliedOn: '2026-02-30' }, /Applied date must be a date/],
+    [{ followUpOn: '20/10/2026' }, /Follow-up date must be a date/],
+    [{ followUpOn: 20261020 }, /Follow-up date must be a date/],
+    [{ notes: 5 }, /notes must be text/],
+    [{ notes: 'x'.repeat(10001) }, /at most 10,000/],
+    [{ status: 'applied', salary: 1 }, /Unknown field: salary/],
+  ];
+  for (const [body, error] of bad) {
+    const res = await call('PATCH', path, body);
+    assert.equal(res.status, 400, JSON.stringify(body).slice(0, 60));
+    assert.match(res.body.error, error);
+  }
+  assert.equal((await call('PATCH', '/api/jobs/99999/application', { status: 'applied' })).status, 404);
+  assert.equal((await call('PATCH', path, { status: 'applied' }, { origin: 'http://evil.example' })).status, 403);
+
+  const saved = await call('PATCH', path, { status: 'applied', appliedOn: '2026-10-10', followUpOn: '2026-10-17', notes: 'Sent through the careers page.' });
+  assert.equal(saved.status, 200);
+  const { updatedAt, ...app } = saved.body.application;
+  assert.match(updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(app, { status: 'applied', appliedOn: '2026-10-10', followUpOn: '2026-10-17', notes: 'Sent through the careers page.' });
+
+  const partial = await call('PATCH', path, { status: 'interviewing', followUpOn: null });
+  assert.equal(partial.body.application.appliedOn, '2026-10-10', 'fields left out keep their value');
+  assert.equal(partial.body.application.followUpOn, null);
+  assert.equal((await getJson(`/api/jobs/${id}`)).body.application.status, 'interviewing');
+});
+
+test('follow-ups due today or earlier are flagged, closed jobs are not', async () => {
+  const track = async (followUpOn, status = 'applied') => {
+    const id = await addPasted('wordpress-developer-cedar-quill');
+    await call('PATCH', `/api/jobs/${id}/application`, { status, followUpOn });
+    return id;
+  };
+  const dueToday = await track(TODAY);
+  const overdue = await track('2026-10-01', 'interviewing');
+  const later = await track('2026-11-01');
+  const rejected = await track('2026-10-01', 'rejected');
+  const withdrawn = await track('2026-10-19', 'withdrawn');
+
+  const { jobs } = (await getJson('/api/jobs')).body;
+  const due = (id) => jobs.find((j) => j.id === id).followUpDue;
+  assert.equal(due(dueToday), true);
+  assert.equal(due(overdue), true);
+  assert.equal(due(later), false);
+  assert.equal(due(rejected), false);
+  assert.equal(due(withdrawn), false);
+});
+
+test('unknown jobs get a clean 404', async () => {
+  assert.equal((await getJson('/api/jobs/424242')).status, 404);
+  assert.equal((await call('POST', '/api/jobs/424242/analyze', {})).status, 404);
+  assert.equal((await get('/api/jobs/abc')).status, 404);
 });

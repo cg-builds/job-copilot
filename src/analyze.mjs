@@ -181,8 +181,10 @@ function scoreRequest(profile, fields, postingText) {
 }
 
 // provider: 'ollama' or 'claude' to override config; fetch is for tests.
-export async function analyzePosting({ posting, profile, provider, fetch }) {
+// onProgress(stage) is called with 'extract' and then 'score' so a page can show which step is running.
+export async function analyzePosting({ posting, profile, provider, fetch, onProgress }) {
   const trimmed = trimPosting(posting);
+  onProgress?.('extract');
   const extract = await runTask('extract', {
     system: loadPrompt('extract'),
     user: `Job posting:\n<posting>\n${trimmed.text}\n</posting>`,
@@ -193,6 +195,7 @@ export async function analyzePosting({ posting, profile, provider, fetch }) {
 
   const checks = [];
   const fields = checkSalary(extract.data, trimmed.text, checks);
+  onProgress?.('score');
   const score = await runTask('score', {
     system: loadPrompt('score'),
     user: scoreRequest(profile, fields, trimmed.text),

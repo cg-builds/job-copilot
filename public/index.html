@@ -9,19 +9,76 @@
   </head>
   <body>
     <header class="top">
-      <h1>Job Copilot</h1>
+      <h1><a href="#/jobs">Job Copilot</a></h1>
+      <nav class="nav" aria-label="Main">
+        <a href="#/jobs">Jobs</a>
+        <a href="#/add">Add a job</a>
+        <a href="#/profile">Profile</a>
+      </nav>
       <span id="status" class="status">Loading...</span>
     </header>
     <main>
       <p id="banner" class="banner" hidden></p>
       <ul id="problems" class="problems" hidden></ul>
-      <section class="card">
-        <h2>Preferences</h2>
-        <dl id="preferences" class="prefs"></dl>
+      <p id="model-status" class="banner warn" role="status" hidden></p>
+
+      <section id="view-jobs" hidden>
+        <section id="follow-ups" class="card due" hidden>
+          <h2>Follow-ups due</h2>
+          <ul id="follow-up-list" class="follow-ups"></ul>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2>Jobs</h2>
+            <a class="button" href="#/add">Add a job</a>
+          </div>
+          <p id="jobs-message" class="muted" hidden></p>
+          <div class="table-wrap">
+            <table id="jobs-table" class="jobs" hidden>
+              <thead>
+                <tr>
+                  <th scope="col">Fit</th>
+                  <th scope="col">Job</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Follow-up</th>
+                  <th scope="col">Added</th>
+                </tr>
+              </thead>
+              <tbody id="jobs-body"></tbody>
+            </table>
+          </div>
+        </section>
       </section>
-      <section class="card">
-        <h2>Resume</h2>
-        <article id="resume" class="resume"></article>
+
+      <section id="view-add" hidden>
+        <form id="add-form" class="card" novalidate>
+          <h2>Add a job</h2>
+          <label for="add-url">Link to the posting</label>
+          <input id="add-url" name="url" type="url" maxlength="2048" placeholder="https://jobs.lever.co/company/..." autocomplete="off" />
+          <p class="hint">Greenhouse and Lever links are read through their public APIs. Other sites are fetched once as a best effort.</p>
+          <p class="or">or</p>
+          <label for="add-text">Paste the posting text</label>
+          <textarea id="add-text" name="text" rows="12" maxlength="100000"></textarea>
+          <div class="actions">
+            <button id="add-submit" type="submit">Add and analyze</button>
+          </div>
+          <p id="add-message" class="message" role="status" aria-live="polite" hidden></p>
+        </form>
+      </section>
+
+      <section id="view-job" hidden>
+        <div id="job-content"></div>
+      </section>
+
+      <section id="view-profile" hidden>
+        <section class="card">
+          <h2>Preferences</h2>
+          <dl id="preferences" class="prefs"></dl>
+        </section>
+        <section class="card">
+          <h2>Resume</h2>
+          <article id="resume" class="resume"></article>
+        </section>
       </section>
     </main>
   </body>

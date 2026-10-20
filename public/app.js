@@ -1,22 +1,7 @@
-// Profile page: shows the resume and preferences the app will score jobs against.
-// Text is always added with textContent, never parsed as HTML.
-
-const $ = (id) => document.getElementById(id);
-const TRACK_NAMES = { ai: 'AI', wordpress: 'WordPress/web' };
-
-function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  Object.assign(node, props);
-  node.append(...children);
-  return node;
-}
-
-async function getJson(path) {
-  const res = await fetch(path);
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `${path} answered ${res.status}`);
-  return body;
-}
+// Page entry: the router for the views, plus the profile view (the resume and preferences the
+// app scores jobs against). Text is always added with textContent, never parsed as HTML.
+import { showAdd, showJob, showJobs, checkModel } from './jobs.js';
+import { $, TRACK_NAMES, el, getJson } from './ui.js';
 
 // Inline Markdown: **bold**, *italic*, `code` and [text](url) shown as "text (url)".
 function inline(text) {
@@ -107,7 +92,26 @@ function showBanner(text, kind = 'info') {
   banner.hidden = false;
 }
 
+const VIEWS = ['jobs', 'add', 'job', 'profile'];
+
+// #/jobs (default), #/add, #/job/12, #/profile
+function route() {
+  const [, name = 'jobs', id] = /^#\/(\w+)(?:\/(\d+))?/.exec(location.hash) ?? [];
+  const view = VIEWS.includes(name) && (name !== 'job' || id) ? name : 'jobs';
+  for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
+  for (const link of document.querySelectorAll('.nav a')) {
+    link.classList.toggle('current', link.getAttribute('href') === `#/${view}`);
+  }
+  if (view === 'jobs') showJobs();
+  else if (view === 'add') showAdd();
+  else if (view === 'job') showJob(Number(id));
+  if (view !== 'profile') checkModel();
+}
+
 async function main() {
+  window.addEventListener('hashchange', route);
+  route();
+
   try {
     const health = await getJson('/api/health');
     $('status').textContent = `Database v${health.schemaVersion} ready`;

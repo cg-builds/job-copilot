@@ -1,0 +1,42 @@
+{
+  "additional": "<div>Harbor Lane is a fictional company for testing.</div>",
+  "additionalPlain": "Harbor Lane is a fictional company for testing.",
+  "categories": {
+    "commitment": "Full-time",
+    "department": "Engineering",
+    "location": "Riverton, NY",
+    "team": "Web",
+    "allLocations": [
+      "Riverton, NY"
+    ]
+  },
+  "createdAt": 1790000000000,
+  "descriptionPlain": "Harbor Lane Studio builds WordPress sites for small museums.\n\nYou will own block themes from first build to long-term care.",
+  "description": "<div>Harbor Lane Studio builds WordPress sites for small museums.</div><div><br></div><div>You will own block themes from first build to long-term care.</div>",
+  "id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+  "lists": [
+    {
+      "text": "Requirements",
+      "content": "<li>4+ years building WordPress sites</li><li>PHP and modern JavaScript</li><li>Custom Gutenberg blocks</li>"
+    },
+    {
+      "text": "Nice to have",
+      "content": "<li>WP-CLI</li><li>WooCommerce</li>"
+    }
+  ],
+  "salaryRange": {
+    "min": 95000,
+    "max": 120000,
+    "currency": "USD",
+    "interval": "per-year-salary"
+  },
+  "text": "WordPress Developer",
+  "country": "US",
+  "workplaceType": "hybrid",
+  "opening": "<div>Harbor Lane Studio builds WordPress sites for small museums.</div>",
+  "openingPlain": "Harbor Lane Studio builds WordPress sites for small museums.",
+  "descriptionBody": "<div>You will own block themes from first build to long-term care.</div>",
+  "descriptionBodyPlain": "You will own block themes from first build to long-term care.",
+  "hostedUrl": "https://jobs.lever.co/harborlanefictional/0f1e2d3c-4b5a-4968-8776-655443322110",
+  "applyUrl": "https://jobs.lever.co/harborlanefictional/0f1e2d3c-4b5a-4968-8776-655443322110/apply"
+}

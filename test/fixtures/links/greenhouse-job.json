@@ -1,0 +1,52 @@
+{
+  "absolute_url": "https://job-boards.greenhouse.io/brightwaterfictional/jobs/4012345",
+  "data_compliance": [
+    {
+      "type": "gdpr",
+      "requires_consent": false,
+      "requires_processing_consent": false,
+      "requires_retention_consent": false,
+      "retention_period": null
+    }
+  ],
+  "internal_job_id": 3011111,
+  "location": {
+    "name": "Remote (US)"
+  },
+  "metadata": null,
+  "id": 4012345,
+  "updated_at": "2026-10-01T09:00:00-04:00",
+  "requisition_id": "ENG-104",
+  "title": "Applied AI Engineer",
+  "pay_input_ranges": [
+    {
+      "min_cents": 12500000,
+      "max_cents": 15000000,
+      "currency_type": "USD",
+      "title": "US base salary",
+      "blurb": "&lt;p&gt;Final pay depends on experience.&lt;/p&gt;"
+    }
+  ],
+  "company_name": "Brightwater Analytics",
+  "first_published": "2026-09-28T10:00:00-04:00",
+  "language": "en",
+  "application_deadline": null,
+  "content": "&lt;div class=&quot;content-intro&quot;&gt;&lt;p&gt;&lt;strong&gt;Brightwater Analytics&lt;/strong&gt; (a fictional company for testing) helps county libraries understand how their collections are used.&lt;/p&gt;&lt;/div&gt;\n&lt;h2&gt;What you will do&lt;/h2&gt;\n&lt;ul&gt;&lt;li&gt;Build retrieval features over library catalogs&lt;/li&gt;&lt;li&gt;Design evaluation sets for model output &amp;amp; track quality&lt;/li&gt;&lt;/ul&gt;\n&lt;h2&gt;Requirements&lt;/h2&gt;\n&lt;ul&gt;&lt;li&gt;3+ years of professional software development&lt;/li&gt;&lt;li&gt;Python or Node.js&lt;/li&gt;&lt;li&gt;Experience with large language models&lt;/li&gt;&lt;/ul&gt;\n&lt;h2&gt;Benefits&lt;/h2&gt;\n&lt;p&gt;Health, dental and a yearly learning budget.&lt;/p&gt;\n&lt;div class=&quot;content-conclusion&quot;&gt;&lt;p&gt;Brightwater is an equal opportunity employer.&lt;/p&gt;&lt;/div&gt;",
+  "departments": [
+    {
+      "id": 1,
+      "name": "Engineering",
+      "child_ids": [],
+      "parent_id": null
+    }
+  ],
+  "offices": [
+    {
+      "id": 2,
+      "name": "Remote",
+      "location": "United States",
+      "child_ids": [],
+      "parent_id": null
+    }
+  ]
+}

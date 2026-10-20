@@ -208,6 +208,9 @@ test('write requests must be JSON objects within the size limit', async () => {
   const huge = await call('POST', '/api/jobs', { text: 'x'.repeat(300 * 1024) });
   assert.equal(huge.status, 413);
   assert.match(huge.body.error, /larger than 256 KB/);
+  // Large enough that the client is still sending when the answer is ready: it must get the 413,
+  // not a connection reset.
+  assert.equal((await call('POST', '/api/jobs', { text: 'x'.repeat(4 * 1024 * 1024) })).status, 413);
 });
 
 test('adding a job validates its input', async () => {

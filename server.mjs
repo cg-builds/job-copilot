@@ -182,16 +182,20 @@ function sameOrigin(req) {
 async function readJsonBody(req) {
   const type = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
   if (type !== 'application/json') throw new HttpError(415, 'Send JSON with Content-Type: application/json.');
-  const tooBig = () => new HttpError(413, `The request is larger than ${MAX_BODY_BYTES / 1024} KB.`);
-  if (Number(req.headers['content-length']) > MAX_BODY_BYTES) throw tooBig();
-
+  // A body over the limit is still read to its end, and thrown away. Closing the connection with
+  // unread data in it resets it, and the client then gets a reset instead of the 413 answer.
   const chunks = [];
   let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw tooBig();
-    chunks.push(chunk);
-  }
+  await new Promise((resolve, reject) => {
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+    });
+    req.on('end', resolve);
+    req.on('error', reject);
+    req.on('close', () => req.readableEnded || reject(new HttpError(400, 'The request was cut off before its end.')));
+  });
+  if (size > MAX_BODY_BYTES) throw new HttpError(413, `The request is larger than ${MAX_BODY_BYTES / 1024} KB.`);
   let body;
   try {
     body = JSON.parse(Buffer.concat(chunks).toString('utf8'));

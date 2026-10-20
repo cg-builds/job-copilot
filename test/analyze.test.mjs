@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { analyzePosting, plain, quoteFound, trimPosting } from '../src/analyze.mjs';
+import { analyzePosting, cleanQuote, plain, quoteFound, trimPosting } from '../src/analyze.mjs';
 import { addJob, latestAnalysis, openDb, saveAnalysis } from '../src/db.mjs';
 import { DEFAULT_EXAMPLES_DIR, loadProfile } from '../src/profile.mjs';
 
@@ -106,6 +106,24 @@ test('a resume quote the model made up is flagged', async () => {
   const python = a.requirements.find((r) => r.requirement === 'Python');
   assert.equal(python.evidenceFound, false);
   assert.deepEqual(a.checks, ['"Python": the quoted resume line was not found in the resume.']);
+});
+
+test('resume quotes are shown without Markdown, checked against the raw quote', async () => {
+  const raw = 'Back end:** PHP, MySQL, REST APIs, Node.js';
+  const a = await analyze('ai-engineer-lumenfield', {
+    score: (s) => ({ ...s, requirements: s.requirements.map((r, i) => (i === 0 ? { ...r, status: 'met', evidence: raw } : r)) }),
+  });
+  const first = a.requirements[0];
+  assert.equal(first.evidence, 'Back end: PHP, MySQL, REST APIs, Node.js');
+  assert.equal(first.evidenceRaw, raw);
+  assert.equal(first.evidenceFound, true);
+  assert.deepEqual(a.checks, []);
+});
+
+test('cleanQuote drops bullets and emphasis but keeps snake_case', () => {
+  assert.equal(cleanQuote('- **Tools:** Git, `WP-CLI`, _Docker_'), 'Tools: Git, WP-CLI, Docker');
+  assert.equal(cleanQuote('* Wrote a wp_enqueue_script helper'), 'Wrote a wp_enqueue_script helper');
+  assert.equal(cleanQuote('## Projects'), 'Projects');
 });
 
 test('a met requirement without a quote is flagged', async () => {

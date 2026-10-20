@@ -154,13 +154,26 @@ export function plain(text) {
   return text.replace(/\s*—\s*/g, ', ');
 }
 
+// A resume quote as plain text for display: no bullet, heading or quote marker, bold, italics or code ticks.
+// Underscores inside words (snake_case) are kept.
+export function cleanQuote(quote) {
+  return quote
+    .replace(/^\s*(?:[-*+]|#+|>)\s+/, '')
+    .replace(/[*`]/g, '')
+    .replace(/(^|[^\p{L}\p{N}])_+|_+(?=[^\p{L}\p{N}]|$)/gu, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 // Adds evidenceFound to each requirement and lists the claims CG should double check.
+// The check runs on the model's raw quote (kept as evidenceRaw); evidence is the cleaned text to show.
 function checkEvidence(requirements, resume, checks) {
   return requirements.map((r) => {
     const evidenceFound = r.evidence ? quoteFound(r.evidence, resume) : false;
     if (r.evidence && !evidenceFound) checks.push(`"${r.requirement}": the quoted resume line was not found in the resume.`);
     else if (r.status !== 'missing' && !r.evidence) checks.push(`"${r.requirement}": marked ${r.status} without a resume quote.`);
-    return { ...r, note: plain(r.note), evidenceFound };
+    const evidence = r.evidence ? cleanQuote(r.evidence) || r.evidence : r.evidence;
+    return { ...r, evidence, evidenceRaw: r.evidence, note: plain(r.note), evidenceFound };
   });
 }
 

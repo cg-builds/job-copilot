@@ -127,9 +127,10 @@ export function filterPosting(posting, preferences) {
 // ---- Rate limits ----
 
 // { ok: true } or { ok: false, message } for one more request to a source at `now`.
-export function checkLimit(db, source, now) {
+// label (a board or search term) is named in the message.
+export function checkLimit(db, source, now, label = '') {
   const rule = SOURCES[source];
-  const name = rule.name;
+  const name = label ? `${rule.name} ${label}` : rule.name;
   if (rule.perDay) {
     const day = fetchesSince(db, source, new Date(now.getTime() - 24 * 3600 * 1000));
     if (day.length >= rule.perDay) {
@@ -178,12 +179,15 @@ export async function runSearch({
   for (const [i, step] of plan.entries()) {
     const name = SOURCES[step.source].name;
     onProgress(`Fetching ${name} ${step.label} (${i + 1} of ${plan.length})`);
-    const limit = checkLimit(db, step.source, now());
+    // The limit is checked for when the request really goes out, after the polite pause, so the
+    // pause counts toward the per-minute window and a skipped step never waits for nothing.
+    const wait = lastRequest[step.source] ? SOURCES[step.source].delayMs : 0;
+    const limit = checkLimit(db, step.source, new Date(now().getTime() + wait), step.label);
     if (!limit.ok) {
       summary.sources.push({ source: step.source, label: step.label, status: 'skipped', message: limit.message });
       continue;
     }
-    if (lastRequest[step.source]) await sleep(SOURCES[step.source].delayMs);
+    if (wait) await sleep(wait);
     lastRequest[step.source] = true;
 
     let postings;

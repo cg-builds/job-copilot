@@ -152,6 +152,25 @@ test('two Remotive searches in one run wait more than 30 seconds between them; A
   assert.ok(listInbox(db).some((j) => j.sources.some((s) => s.source === 'adzuna')));
 });
 
+test('with a real clock all 4 Remotive searches go out, and a skipped term is named', async () => {
+  const db = openDb(':memory:');
+  const get = sources();
+  let clock = NOW.getTime();
+  const watchlist = { companies: [], searches: ['AI engineer', 'LLM', 'WordPress', 'agentic AI', 'WooCommerce'] };
+  const now = () => new Date(clock);
+  const sleep = async (ms) => {
+    clock += ms;
+  };
+  const { summary } = await search(db, { watchlist, get, now, sleep, score: false });
+  assert.deepEqual(
+    summary.sources.map((s) => s.status),
+    ['ok', 'ok', 'ok', 'ok', 'skipped'],
+  );
+  assert.equal(get.urls.filter((u) => u.startsWith('https://remotive.com/')).length, 4);
+  assert.match(summary.sources[4].message, /^Remotive "WooCommerce": skipped, 4 fetches in the last 24 hours already/);
+  assert.equal(clock - NOW.getTime(), 3 * 31000, 'three pauses, none for the skipped term');
+});
+
 test('each run scores a batch; the rest wait, and a stopped model leaves them unscored', async () => {
   const db = openDb(':memory:');
   let { summary } = await search(db, { maxScore: 1 });

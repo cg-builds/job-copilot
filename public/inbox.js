@@ -1,10 +1,17 @@
 // "New matches": jobs found by auto-search, best fit first. CG keeps a match (it joins the job list)
 // or dismisses it. Searches run in the background on the server; this view polls for progress.
 // Text is always added with textContent, never parsed as HTML.
-import { scoreBadge } from './jobs.js';
+import { fitLegend, scoreBadge } from './jobs.js';
 import { $, TRACK_NAMES, el, getJson, safeLink, sendJson } from './ui.js';
 
 const POLL_MS = 1000;
+const PAGE_SIZE = 25;
+const REMOTE_NAMES = { remote: 'Remote', hybrid: 'Hybrid', onsite: 'On site' };
+const WIDE = '(min-width: 961px)';
+
+// The list's sort, filters and length. Kept across reloads (after Keep, Dismiss or a search), so
+// the list does not jump back to the top 25.
+const view = { sort: 'score', track: '', remote: '', company: '', shown: PAGE_SIZE };
 const SOURCE_NAMES = { greenhouse: 'Greenhouse', lever: 'Lever', remotive: 'Remotive', adzuna: 'Adzuna', paste: 'pasted text', link: 'a link' };
 const isActive = (run) => run?.state === 'queued' || run?.state === 'running';
 
@@ -40,7 +47,11 @@ export async function showInbox() {
     return;
   }
   if (mine !== token || !location.hash.startsWith('#/inbox')) return;
-  box.replaceChildren(searchCard(data), matchesCard(data.jobs));
+  // The search card comes first in the page (on a phone it sits above the list); on a wide screen
+  // it is the right column.
+  box.replaceChildren(
+    el('div', { className: 'inbox-layout' }, el('aside', { className: 'inbox-side' }, searchCard(data)), el('div', { className: 'inbox-main' }, matchesCard(data.jobs))),
+  );
   if (isActive(data.run)) setTimeout(() => mine === token && showInbox(), POLL_MS);
 }
 
@@ -60,21 +71,31 @@ function searchCard({ run, canSearch, needsProfile, watchlist, sources }) {
     }
   });
 
-  const companies = watchlist.companies.map((c) => `${c.name} (${SOURCE_NAMES[c.source]})`).join(', ') || 'none';
-  const terms = watchlist.searches.map((t) => `"${t}"`).join(', ') || 'none';
+  const chips = (items) =>
+    items.length ? el('ul', { className: 'chips' }, ...items.map((parts) => el('li', { className: 'chip' }, ...parts))) : el('p', { className: 'muted small', textContent: 'None' });
   const lastFetches = sources
     .filter((s) => s.enabled)
     .map((s) => `${s.name}: ${when(s.last)}${s.perDay ? ` (at most ${s.perDay} a day)` : ''}`)
     .join(' · ');
+  const n = watchlist.companies.length;
+  const m = watchlist.searches.length;
 
   return el(
     'section',
-    { className: 'card' },
+    { className: 'card search-card' },
     el('div', { className: 'card-head' }, el('h2', { textContent: 'Search for new jobs' }), button),
     needsProfile ? el('p', { className: 'banner warn', textContent: needsProfile }) : null,
-    el('p', { className: 'small', textContent: `Companies watched: ${companies}. Remote job searches: ${terms}.` }),
+    el(
+      'details',
+      { className: 'watch', open: matchMedia(WIDE).matches },
+      el('summary', { textContent: `Watching ${n} ${n === 1 ? 'company' : 'companies'} and ${m} remote ${m === 1 ? 'search' : 'searches'}` }),
+      el('h3', { textContent: 'Companies' }),
+      chips(watchlist.companies.map((c) => [c.name, el('span', { className: 'muted', textContent: SOURCE_NAMES[c.source] ?? c.source })])),
+      el('h3', { textContent: 'Remote job searches' }),
+      chips(watchlist.searches.map((t) => [t])),
+    ),
     watchlist.problems.length ? el('ul', { className: 'problems' }, ...watchlist.problems.map((p) => el('li', { textContent: p }))) : null,
-    el('p', { className: 'small muted', textContent: `Last fetched: ${lastFetches}. Each search scores up to 10 new matches with the local model; the rest are scored next time.` }),
+    el('p', { className: 'small muted fetched', textContent: `Last fetched: ${lastFetches}. Each search scores up to 10 new matches with the local model; the rest are scored next time.` }),
     runView(run),
     message,
   );
@@ -95,28 +116,118 @@ function runView(run) {
   }
   return el(
     'details',
-    { className: 'search-summary', open: true },
+    { className: 'search-summary', open: matchMedia(WIDE).matches },
     el('summary', { textContent: `Last search finished ${when(run.finishedAt)}` }),
     el('ul', {}, ...(run.lines ?? []).filter(Boolean).map((line) => el('li', { textContent: line }))),
   );
 }
 
+const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+
+// A labelled select whose choices show how many matches each one holds.
+function filterSelect(id, label, value, choices, onChange) {
+  const select = el('select', { id }, ...choices.map(([v, text]) => el('option', { value: v, textContent: text })));
+  select.value = choices.some(([v]) => v === value) ? value : '';
+  select.addEventListener('change', () => onChange(select.value));
+  return el('div', {}, el('label', { htmlFor: id, textContent: label }), select);
+}
+
+function countBy(jobs, key) {
+  const counts = new Map();
+  for (const j of jobs) counts.set(key(j), (counts.get(key(j)) ?? 0) + 1);
+  return counts;
+}
+
 function matchesCard(jobs) {
+  const list = el('ul', { className: 'matches' });
+  const status = el('p', { className: 'muted', role: 'status' });
+  const more = el('button', { type: 'button', className: 'ghost' });
+  const empty = el('p', { className: 'muted', hidden: true });
+
+  const tracks = countBy(jobs, (j) => j.track ?? '');
+  const remotes = countBy(jobs, (j) => j.remote ?? '');
+  const companies = countBy(jobs, (j) => j.company ?? '');
+  const options = (counts, name) => [...counts].filter(([k]) => k).map(([k, c]) => [k, `${name(k)} (${c})`]);
+
+  const set = (key) => (value) => {
+    view[key] = value;
+    view.shown = PAGE_SIZE;
+    render();
+  };
+  const toolbar = el(
+    'div',
+    { className: 'toolbar' },
+    filterSelect('inbox-sort', 'Sort', view.sort, [
+      ['score', 'Best fit first'],
+      ['low', 'Lowest fit first'],
+      ['new', 'Newest first'],
+    ], set('sort')),
+    filterSelect('inbox-track', 'Track', view.track, [['', 'All tracks'], ...options(tracks, (k) => TRACK_NAMES[k] ?? k)], set('track')),
+    filterSelect('inbox-remote', 'Remote', view.remote, [['', 'Any'], ...options(remotes, (k) => REMOTE_NAMES[k] ?? k)], set('remote')),
+    filterSelect('inbox-company', 'Company', view.company, [['', 'All companies'], ...options(companies, (k) => k).sort((a, b) => byName(a[0], b[0]))], set('company')),
+  );
+  // A filter whose choice is gone (the last match from that company was dismissed) shows everything.
+  for (const [key, counts] of [['track', tracks], ['remote', remotes], ['company', companies]]) if (view[key] && !counts.has(view[key])) view[key] = '';
+
+  more.addEventListener('click', () => {
+    view.shown += PAGE_SIZE;
+    render();
+  });
+
+  function render() {
+    const filtered = jobs.filter(
+      (j) => (!view.track || j.track === view.track) && (!view.remote || j.remote === view.remote) && (!view.company || j.company === view.company),
+    );
+    // Unscored matches go last whichever way the scores are sorted.
+    const score = (j) => j.fitScore ?? (view.sort === 'low' ? Infinity : -Infinity);
+    const sorted = [...filtered].sort((a, b) =>
+      view.sort === 'new' ? b.createdAt.localeCompare(a.createdAt) || b.id - a.id : view.sort === 'low' ? score(a) - score(b) : score(b) - score(a),
+    );
+    const shown = sorted.slice(0, view.shown);
+    list.replaceChildren(...shown.map(matchItem));
+    const all = filtered.length === jobs.length ? '' : ` (${jobs.length} in all)`;
+    status.textContent = filtered.length ? `Showing ${shown.length} of ${filtered.length} ${filtered.length === 1 ? 'match' : 'matches'}${all}` : '';
+    empty.hidden = filtered.length > 0;
+    empty.textContent = 'No matches with these filters.';
+    more.hidden = shown.length >= filtered.length;
+    more.textContent = `Show ${Math.min(PAGE_SIZE, filtered.length - shown.length)} more`;
+    requestAnimationFrame(() => fitSummaries(list));
+  }
+
+  if (!jobs.length) {
+    return el(
+      'section',
+      { className: 'card' },
+      el('h2', { textContent: 'New matches' }),
+      el('p', { className: 'muted', textContent: 'No new matches. Run a search, or come back after the daily search.' }),
+    );
+  }
+  render();
   return el(
     'section',
     { className: 'card' },
-    el('h2', { textContent: `New matches (${jobs.length})` }),
-    jobs.length
-      ? el('ul', { className: 'matches' }, ...jobs.map(matchItem))
-      : el('p', { className: 'muted', textContent: 'No new matches. Run a search, or come back after the daily search.' }),
+    el('div', { className: 'card-head' }, el('h2', {}, 'New matches ', el('span', { className: 'count', textContent: String(jobs.length) }))),
+    toolbar,
+    el('div', { className: 'list-status' }, status, fitLegend()),
+    list,
+    empty,
+    el('div', { className: 'actions' }, more),
   );
+}
+
+// Explanations are cut to two lines; "more" opens the ones that were really cut.
+function fitSummaries(list) {
+  for (const p of list.querySelectorAll('.summary-text')) {
+    const toggle = p.nextElementSibling;
+    if (toggle?.classList.contains('more-toggle')) toggle.hidden = !p.classList.contains('open') && p.scrollHeight <= p.clientHeight + 1;
+  }
 }
 
 function matchItem(job) {
   const meta = [job.company, job.location, job.track ? TRACK_NAMES[job.track] : null].filter(Boolean).join(' · ');
   const item = el('li', { className: 'match' });
   const act = (status, label, secondary) => {
-    const b = el('button', { type: 'button', textContent: label, className: secondary ? 'secondary' : '' });
+    const b = el('button', { type: 'button', textContent: label, className: secondary ? 'link' : 'ghost' });
     b.addEventListener('click', async () => {
       b.disabled = true;
       try {
@@ -130,17 +241,30 @@ function matchItem(job) {
     });
     return b;
   };
+  let summary = el('p', { className: 'muted', textContent: 'Not scored yet. Open it to analyze now, or the next search scores it.' });
+  let toggle = null;
+  if (job.summary) {
+    summary = el('p', { className: 'summary-text', id: `summary-${job.id}`, textContent: job.summary });
+    toggle = el('button', { type: 'button', className: 'link more-toggle', textContent: 'more', hidden: true, ariaExpanded: 'false' });
+    toggle.setAttribute('aria-controls', summary.id);
+    toggle.addEventListener('click', () => {
+      const open = summary.classList.toggle('open');
+      toggle.textContent = open ? 'less' : 'more';
+      toggle.ariaExpanded = String(open);
+    });
+  }
   item.append(
     el('div', { className: 'match-score' }, scoreBadge(job.fitScore)),
     el(
       'div',
       { className: 'match-body' },
       el('a', { href: `#/job/${job.id}`, className: 'match-title', textContent: job.title || `Job #${job.id}` }),
-      meta ? el('div', { className: 'muted small', textContent: meta }) : null,
-      job.summary ? el('p', { className: 'small', textContent: job.summary }) : el('p', { className: 'small muted', textContent: 'Not scored yet. Open it to analyze now, or the next search scores it.' }),
+      meta ? el('div', { className: 'muted', textContent: meta }) : null,
+      summary,
+      toggle,
       el('p', { className: 'small muted' }, 'Found ', ...joinNodes(job.sources.map(credit), ', '), '.'),
-      el('div', { className: 'actions' }, act('kept', 'Keep', false), act('dismissed', 'Dismiss', true)),
     ),
+    el('div', { className: 'actions' }, act('kept', 'Keep', false), act('dismissed', 'Dismiss', true)),
   );
   return item;
 }

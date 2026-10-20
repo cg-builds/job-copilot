@@ -65,10 +65,48 @@ export async function checkModel() {
   }
 }
 
+// One fit scale for every screen: strong 70 and up, fair 45 to 69, weak under 45.
+const FIT_BANDS = [
+  { band: 'high', min: 70, name: 'Strong', range: '70+' },
+  { band: 'mid', min: 45, name: 'Fair', range: '45 to 69' },
+  { band: 'low', min: 0, name: 'Weak', range: 'under 45' },
+];
+
+export function fitBand(score) {
+  return FIT_BANDS.find((b) => score >= b.min);
+}
+
 export function scoreBadge(score) {
   if (score === null || score === undefined) return el('span', { className: 'score none', textContent: 'Not analyzed' });
-  const band = score >= 70 ? 'high' : score >= 45 ? 'mid' : 'low';
-  return el('span', { className: `score ${band}`, textContent: String(score), title: `Fit ${score} out of 100` });
+  const { band, name } = fitBand(score);
+  return el('span', { className: `score ${band}`, textContent: String(score), title: `${name} fit: ${score} out of 100` });
+}
+
+// The key to the scale, with each swatch drawn the way the scores are.
+export function fitLegend() {
+  return el(
+    'ul',
+    { className: 'fit-legend', ariaLabel: 'Fit score key' },
+    el('li', { textContent: 'Fit' }),
+    ...FIT_BANDS.map((b) => el('li', {}, el('span', { className: `score ${b.band}`, ariaHidden: 'true' }), `${b.name} ${b.range}`)),
+  );
+}
+
+// "$240k to $315k a year" from the extracted numbers; the posting's own words when the numbers are
+// missing or the pay is not in dollars.
+export function formatSalary(f) {
+  const text = f.salary_text ?? null;
+  const min = f.salary_min ?? null;
+  const max = f.salary_max ?? null;
+  if ((min === null && max === null) || (text && !/\$|USD/i.test(text))) return text;
+  const money = (n) => {
+    if (n < 1000) return `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+    const k = n / 1000;
+    return `$${Number.isInteger(k) ? k : k.toFixed(1)}k`;
+  };
+  const per = f.salary_period === 'hour' ? ' an hour' : f.salary_period === 'year' ? ' a year' : '';
+  if (min !== null && max !== null) return min === max ? `${money(min)}${per}` : `${money(min)} to ${money(max)}${per}`;
+  return min !== null ? `From ${money(min)}${per}` : `Up to ${money(max)}${per}`;
 }
 
 function followUpText(app, now) {
@@ -113,7 +151,13 @@ export async function showJobs() {
 
   message.hidden = jobs.length > 0;
   message.replaceChildren('No jobs yet. ', el('a', { href: '#/add', textContent: 'Add one' }), ' by pasting a posting or a link.');
-  $('jobs-table').hidden = jobs.length === 0;
+  $('jobs-count').textContent = jobs.length ? String(jobs.length) : '';
+  const table = $('jobs-table');
+  table.hidden = jobs.length === 0;
+  // Columns that are empty on every row are left out.
+  table.classList.toggle('no-status', !jobs.some((j) => j.application));
+  table.classList.toggle('no-follow', !jobs.some((j) => j.application?.followUpOn));
+  $('jobs-legend').replaceChildren(...(jobs.some((j) => j.fitScore !== null && j.fitScore !== undefined) ? [fitLegend()] : []));
   $('jobs-body').replaceChildren(
     ...jobs.map((j) => {
       const meta = [j.company, j.track ? TRACK_NAMES[j.track] : null].filter(Boolean).join(' · ');
@@ -121,13 +165,19 @@ export async function showJobs() {
         'tr',
         { className: j.followUpDue ? 'is-due' : '' },
         el('td', {}, scoreBadge(j.fitScore)),
-        el('td', {}, el('a', { href: `#/job/${j.id}`, textContent: jobTitle(j) }), meta ? el('div', { className: 'muted small', textContent: meta }) : null),
-        el('td', { textContent: j.application ? STATUS_NAMES[j.application.status] : 'Not tracked' }),
-        el('td', { textContent: followUpText(j.application, now) }),
+        el('td', {}, el('a', { href: `#/job/${j.id}`, textContent: jobTitle(j) }), meta ? el('div', { className: 'muted meta', textContent: meta }) : null),
+        el('td', { className: j.application ? 'col-status' : 'col-status muted', textContent: j.application ? STATUS_NAMES[j.application.status] : 'Not tracked' }),
+        el('td', { className: 'col-follow follow', textContent: followUpText(j.application, now) }),
         el('td', { textContent: shortDate(j.createdAt) }),
       );
     }),
   );
+  // Labels for the phone layout, where each row becomes a card.
+  for (const row of $('jobs-body').rows) {
+    row.cells[2].dataset.label = 'Status:';
+    row.cells[3].dataset.label = 'Follow up:';
+    row.cells[4].dataset.label = 'Added';
+  }
 }
 
 // ---- Add a job ----
@@ -196,11 +246,25 @@ export async function showJob(id) {
   }
   if (token !== viewToken) return;
 
-  const page = { id, token, header: el('section', { className: 'card' }), run: el('div'), analysis: el('div'), analysisKey: null, following: false };
+  const page = {
+    id,
+    token,
+    header: el('header', { className: 'job-head' }),
+    fit: el('section', { className: 'card fit-panel', ariaLabel: 'Fit score and key facts', hidden: true }),
+    run: el('div'),
+    analysis: el('div'),
+    posting: postingCard(data.job),
+    analysisKey: null,
+    following: false,
+  };
   page.letter = createLetterCard({ jobId: id, onStart: () => refresh(page), onAnalyze: (button) => startAnalysis(page, button) });
+  // The side panel comes first in the page, so on a phone the score and the tracker lead; on a
+  // wide screen it sits in the right column and stays in view.
+  page.side = el('aside', { className: 'job-side' }, page.fit, trackerCard(id, data.application));
+  page.main = el('div', { className: 'job-main' }, page.run, page.analysis, page.posting);
   const note = notice ? el('p', { className: 'banner', textContent: notice }) : null;
   notice = null;
-  box.replaceChildren(...[note, page.header, page.run, page.analysis, page.letter.node, trackerCard(id, data.application), postingCard(data.job)].filter(Boolean));
+  box.replaceChildren(...[note, page.header, el('div', { className: 'job-layout' }, page.side, page.main)].filter(Boolean));
   update(page, data);
   if (anyActive(data)) follow(page);
 }
@@ -220,6 +284,13 @@ function update(page, data) {
     renderAnalysis(page, data.analysis);
   }
   page.letter.update(data);
+  // Before a draft exists the letter card is a button and a sentence, and sits in the side panel;
+  // the draft itself needs the reading column. Moving the node keeps any typing in it.
+  const home = data.letter ? page.main : page.side;
+  if (page.letter.node.parentNode !== home) {
+    if (data.letter) page.posting.before(page.letter.node);
+    else page.side.append(page.letter.node);
+  }
 }
 
 // Reloads the job after starting a run, and follows it while anything is queued or running.
@@ -287,7 +358,7 @@ function renderHeader(box, { job, analysis }) {
     .flatMap((s) => (s.source === 'remotive' ? [' Listed via ', safeLink(s.url, 'Remotive'), '.'] : [' Listed on Adzuna (', safeLink(s.url, 'Jobs by Adzuna'), ').']));
   box.replaceChildren(
     el('h2', { className: 'job-title', textContent: jobTitle(job, analysis) }),
-    el('p', { className: 'muted', hidden: !(company || location), textContent: [company, location].filter(Boolean).join(' · ') }),
+    el('p', { className: 'company', hidden: !(company || location), textContent: [company, location].filter(Boolean).join(' · ') }),
     el(
       'p',
       { className: 'small muted' },
@@ -347,70 +418,96 @@ function listOr(items, empty, toItem = (t) => el('li', { textContent: t })) {
   return items.length ? el('ul', {}, ...items.map(toItem)) : el('p', { className: 'muted', textContent: empty });
 }
 
+// The side panel: the score on the shared scale, a bar at its true length, and the key facts.
+function renderFit(box, a) {
+  box.hidden = !a;
+  if (!a) return box.replaceChildren();
+  const f = a.fields;
+  const fact = (term, value) => [
+    el('dt', { textContent: term }),
+    el('dd', { className: value ? '' : 'not-stated', textContent: value ?? 'Not stated' }),
+  ];
+  const { band, name } = fitBand(a.fitScore);
+  const fill = el('span', { className: band });
+  fill.style.width = `${Math.max(0, Math.min(100, a.fitScore))}%`;
+  box.replaceChildren(
+    el('h2', { textContent: 'Fit' }),
+    el('div', { className: 'fit-figure' }, scoreBadge(a.fitScore), el('span', { className: 'fit-band', textContent: `${name} fit` }), el('span', { className: 'muted', textContent: 'of 100' })),
+    el('div', { className: 'meter', role: 'img', ariaLabel: `${a.fitScore} out of 100` }, fill),
+    fitLegend(),
+    el(
+      'dl',
+      { className: 'facts' },
+      ...fact('Salary', formatSalary(f)),
+      ...fact('Remote', f.remote ? f.remote[0].toUpperCase() + f.remote.slice(1) : null),
+      ...fact('Location', f.location ?? null),
+      ...fact('Experience', f.years_experience !== null && f.years_experience !== undefined ? `${f.years_experience}+ years` : null),
+      ...fact('Track', TRACK_NAMES[a.track] ?? a.track),
+    ),
+  );
+}
+
+function requirementItem(r) {
+  return el(
+    'li',
+    { className: `req ${r.status}` },
+    el('span', { className: `pill ${r.status}`, textContent: REQUIREMENT_NAMES[r.status] ?? r.status }),
+    el('strong', { textContent: r.requirement }),
+    r.evidence ? el('blockquote', { className: r.evidenceFound ? 'quote' : 'quote not-found', textContent: r.evidence }) : null,
+    r.evidence && !r.evidenceFound ? el('p', { className: 'warn-text small', textContent: 'This quote was not found in the resume.' }) : null,
+    r.note ? el('p', { className: 'muted', textContent: r.note }) : null,
+  );
+}
+
 function renderAnalysis(page, a) {
+  renderFit(page.fit, a);
   const box = page.analysis;
   if (!a) return box.replaceChildren();
   const f = a.fields;
-  const notStated = 'Not stated in the posting';
-  const facts = [
-    ['Track', TRACK_NAMES[a.track] ?? a.track],
-    ['Location', f.location ?? notStated],
-    ['Remote', f.remote ? f.remote[0].toUpperCase() + f.remote.slice(1) : notStated],
-    ['Salary', f.salary_text ?? notStated],
-    ['Experience', f.years_experience !== null && f.years_experience !== undefined ? `${f.years_experience}+ years` : notStated],
-  ];
+  const required = a.requirements.filter((r) => r.kind !== 'nice');
+  const nice = a.requirements.filter((r) => r.kind === 'nice');
   const notFound = a.requirements.filter((r) => r.evidence && !r.evidenceFound);
   const trimmed = f.trimmed ?? { removed: [], truncated: false };
+  const checks = f.checks ?? [];
   const models = f.models ?? {};
+  const group = (title, items) => (items.length ? [el('h3', { textContent: title }), el('ul', { className: 'req-group' }, ...items.map(requirementItem))] : []);
+
+  // Checks, trimming, missing quotes and the models used: kept together and closed, each shown
+  // only when it has something to say.
+  const details = el(
+    'details',
+    { className: 'analysis-details' },
+    el('summary', { textContent: 'Analysis details' }),
+    ...(checks.length ? [el('h3', { textContent: 'Please check' }), listOr(checks, '')] : []),
+    ...(trimmed.removed.length || trimmed.truncated
+      ? [
+          el('h3', { textContent: 'Trimmed before sending to the model' }),
+          trimmed.removed.length ? listOr(trimmed.removed, '') : null,
+          trimmed.truncated ? el('p', { className: 'warn-text', textContent: 'The posting was also cut to fit the model, so the end of it was not read.' }) : null,
+        ]
+      : []),
+    ...(notFound.length
+      ? [
+          el('h3', { textContent: 'Quotes not found in the resume' }),
+          listOr(notFound, '', (r) => el('li', {}, el('q', { textContent: r.evidence }), el('span', { className: 'muted', textContent: ` for "${r.requirement}"` }))),
+        ]
+      : []),
+    el('p', { className: 'small muted model-line' }, `Analyzed ${shortDate(a.createdAt)}. Extraction: ${models.extract ?? a.model}. Scoring: ${models.score ?? a.model}.`),
+  );
+  const again = analyzeButton(page, 'Analyze again');
+  again.className = 'secondary';
 
   box.replaceChildren(
     el(
       'section',
       { className: 'card analysis' },
-      el(
-        'div',
-        { className: 'fit' },
-        el('div', { className: 'fit-score' }, scoreBadge(a.fitScore), el('span', { className: 'muted', textContent: ' / 100 fit' })),
-        el('p', { className: 'summary', textContent: a.summary }),
-      ),
-      el('dl', { className: 'prefs' }, ...facts.flatMap(([t, v]) => [el('dt', { textContent: t }), el('dd', { textContent: v })])),
-
-      el('h3', { textContent: 'Requirements' }),
-      listOr(a.requirements, 'The posting lists no requirements.', (r) =>
-        el(
-          'li',
-          { className: `req ${r.status}` },
-          el('span', { className: `pill ${r.status}`, textContent: REQUIREMENT_NAMES[r.status] ?? r.status }),
-          ' ',
-          el('strong', { textContent: r.requirement }),
-          el('span', { className: 'muted small', textContent: r.kind === 'nice' ? ' (nice to have)' : ' (required)' }),
-          r.evidence ? el('blockquote', { className: r.evidenceFound ? 'quote' : 'quote not-found', textContent: r.evidence }) : null,
-          r.evidence && !r.evidenceFound ? el('p', { className: 'warn-text small', textContent: 'This quote was not found in the resume.' }) : null,
-          r.note ? el('p', { className: 'muted small', textContent: r.note }) : null,
-        ),
-      ),
-
-      el('h3', { textContent: 'Quotes not found in the resume' }),
-      listOr(notFound, 'Every quote was found in the resume.', (r) =>
-        el('li', {}, el('q', { textContent: r.evidence }), el('span', { className: 'muted', textContent: ` for "${r.requirement}"` })),
-      ),
-
+      el('h2', { textContent: 'Fit analysis' }),
+      el('p', { className: 'summary', textContent: a.summary }),
+      ...(a.requirements.length ? [...group('Required', required), ...group('Nice to have', nice)] : [el('h3', { textContent: 'Requirements' }), el('p', { className: 'muted', textContent: 'The posting lists no requirements.' })]),
       el('h3', { textContent: 'Gaps' }),
-      listOr(a.gaps, 'No gaps listed.'),
-
-      el('h3', { textContent: 'Please check' }),
-      listOr(f.checks ?? [], 'Nothing to check.'),
-
-      el('h3', { textContent: 'Trimmed before sending to the model' }),
-      listOr(trimmed.removed, 'Nothing was trimmed.'),
-      trimmed.truncated ? el('p', { className: 'warn-text', textContent: 'The posting was also cut to fit the model, so the end of it was not read.' }) : null,
-
-      el(
-        'p',
-        { className: 'small muted model-line' },
-        `Analyzed ${shortDate(a.createdAt)}. Extraction: ${models.extract ?? a.model}. Scoring: ${models.score ?? a.model}.`,
-      ),
-      analyzeButton(page, 'Analyze again'),
+      a.gaps.length ? el('ul', { className: 'gaps' }, ...a.gaps.map((g) => el('li', { textContent: g }))) : el('p', { className: 'muted', textContent: 'No gaps listed.' }),
+      details,
+      el('div', { className: 'actions' }, again),
     ),
   );
 }
@@ -444,12 +541,9 @@ function trackerCard(jobId, application) {
     el(
       'div',
       { className: 'tracker-grid' },
-      el('label', { htmlFor: id('status'), textContent: 'Status' }),
-      status,
-      el('label', { htmlFor: id('applied'), textContent: 'Applied on' }),
-      appliedOn,
-      el('label', { htmlFor: id('follow-up'), textContent: 'Follow up on' }),
-      followUpOn,
+      el('div', { className: 'field-status' }, el('label', { htmlFor: id('status'), textContent: 'Status' }), status),
+      el('div', {}, el('label', { htmlFor: id('applied'), textContent: 'Applied on' }), appliedOn),
+      el('div', {}, el('label', { htmlFor: id('follow-up'), textContent: 'Follow up on' }), followUpOn),
     ),
     due,
     el('label', { htmlFor: id('notes'), textContent: 'Notes' }),

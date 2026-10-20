@@ -101,6 +101,8 @@ test('a search fills the inbox: filters, merges duplicates, scores, and survives
   assert.deepEqual(scores, [...scores].sort((a, b) => b - a), 'best fit first');
   const lumenfield = inbox.find((j) => j.company === 'Lumenfield Labs');
   assert.deepEqual(lumenfield.sources.map((s) => s.source), ['greenhouse', 'remotive'], 'one job, both sources');
+  assert.equal(lumenfield.remote, 'remote', 'the remote field comes from the analysis, for the inbox filter');
+  assert.equal(inbox.find((j) => j.title === 'WordPress Developer').remote, 'hybrid');
   assert.equal(listJobs(db, { today: '2026-10-20' }).length, 0, 'inbox matches are not in the job list yet');
 
   const lines = summaryLines(summary).join('\n');

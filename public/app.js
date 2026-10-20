@@ -114,11 +114,12 @@ async function main() {
   window.addEventListener('hashchange', route);
   route();
 
+  // The header says nothing while the database is fine, and names the problem when it is not.
   try {
-    const health = await getJson('/api/health');
-    $('status').textContent = `Database v${health.schemaVersion} ready`;
+    await getJson('/api/health');
   } catch (err) {
     $('status').textContent = `Database problem: ${err.message}`;
+    $('status').hidden = false;
   }
 
   try {

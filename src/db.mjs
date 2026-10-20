@@ -389,7 +389,8 @@ export function lastFetch(db, source) {
 export function listInbox(db) {
   const rows = db
     .prepare(
-      `SELECT j.id, j.title, j.company, j.location, j.url, j.created_at, a.fit_score, a.track, a.summary
+      `SELECT j.id, j.title, j.company, j.location, j.url, j.created_at, a.fit_score, a.track, a.summary,
+              json_extract(a.fields_json, '$.remote') AS remote
        FROM jobs j
        LEFT JOIN analyses a ON a.id = (SELECT id FROM analyses WHERE job_id = j.id ORDER BY created_at DESC, id DESC LIMIT 1)
        WHERE j.inbox_status = 'new'
@@ -406,6 +407,8 @@ export function listInbox(db) {
     createdAt: r.created_at,
     fitScore: r.fit_score,
     track: r.track,
+    // 'remote', 'hybrid', 'onsite', or null when the posting does not say or it is not scored yet.
+    remote: r.remote ?? null,
     summary: r.summary,
     sources: sources.all(r.id).map((s) => ({ source: s.source, url: s.url })),
   }));

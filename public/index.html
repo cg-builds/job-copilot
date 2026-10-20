@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Job Copilot</title>
+    <link rel="preload" href="/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/styles.css" />
     <script type="module" src="/app.js"></script>
   </head>
@@ -16,7 +17,7 @@
         <a href="#/add">Add a job</a>
         <a href="#/profile">Profile</a>
       </nav>
-      <span id="status" class="status">Loading...</span>
+      <span id="status" class="status" role="status" hidden></span>
     </header>
     <main>
       <p id="banner" class="banner" hidden></p>
@@ -30,7 +31,7 @@
         </section>
         <section class="card">
           <div class="card-head">
-            <h2>Jobs</h2>
+            <h2>Jobs <span id="jobs-count" class="count"></span></h2>
             <a class="button" href="#/add">Add a job</a>
           </div>
           <p id="jobs-message" class="muted" hidden></p>
@@ -40,14 +41,15 @@
                 <tr>
                   <th scope="col">Fit</th>
                   <th scope="col">Job</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Follow-up</th>
+                  <th scope="col" class="col-status">Status</th>
+                  <th scope="col" class="col-follow">Follow-up</th>
                   <th scope="col">Added</th>
                 </tr>
               </thead>
               <tbody id="jobs-body"></tbody>
             </table>
           </div>
+          <div id="jobs-legend" class="list-foot"></div>
         </section>
       </section>
 

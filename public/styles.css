@@ -985,6 +985,7 @@ ul.flags {
   padding: 12px 0;
   border-top: 1px solid var(--rule);
   max-width: var(--measure);
+  overflow-wrap: anywhere;
 }
 
 .flag:first-child {

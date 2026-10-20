@@ -1,0 +1,7 @@
+{
+  "labels": [
+    { "job": 1, "fit": 4, "decision": "apply", "note": "job is the number in the app's address, like #/job/1" },
+    { "job": 2, "fit": 5, "decision": "apply", "note": "fit is your own judgment from 1 (poor) to 5 (excellent)" },
+    { "job": 3, "fit": 3, "decision": "skip", "note": "decision is what you would do: apply or skip" }
+  ]
+}

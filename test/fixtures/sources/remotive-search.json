@@ -1,0 +1,30 @@
+{
+  "0-legal-notice": "Fictional fixture for tests.",
+  "job-count": 2,
+  "jobs": [
+    {
+      "id": 900001,
+      "url": "https://remotive.com/remote-jobs/software-dev/full-stack-web-developer-900001",
+      "title": "Full Stack Web Developer",
+      "company_name": "Northwind Paperworks",
+      "category": "Software Development",
+      "job_type": "full_time",
+      "publication_date": "2026-10-17T10:00:00",
+      "candidate_required_location": "USA",
+      "salary": "",
+      "description": "<p>Northwind Paperworks (fictional company for testing)</p><p>Full Stack Web Developer</p><p>Location: Flexible</p><p>About us<br>Northwind Paperworks makes online ordering software for independent print shops. We are a team of 40 people who care about craft, clear writing and calm deadlines.</p><p>The role<br>You will work across our PHP back end and our JavaScript front end, building features print shop owners use every day.</p><p>What you'll do<br>- Build and maintain features in our PHP and MySQL application<br>- Write front-end code in JavaScript and modern CSS<br>- Improve page speed and accessibility across the product<br>- Write clear documentation for other developers</p><p>What we're looking for<br>- 5+ years of web development experience<br>- Strong PHP and MySQL<br>- JavaScript and CSS<br>- REST API design<br>- Experience with automated testing</p><p>Nice to have<br>- React<br>- Experience with print or e-commerce software</p><p>Benefits<br>- Medical, dental and vision insurance from day one<br>- 401(k) with a 4% company match<br>- 20 days of paid time off plus 10 company holidays<br>- $1,500 yearly learning budget<br>- Home office stipend<br>- Paid parental leave<br>- Wellness reimbursement of $50 per month<br>- Team retreat once a year</p><p>Perks<br>- Flexible hours<br>- Quarterly team lunches<br>- New laptop of your choice</p><p>Equal Opportunity Employer<br>Northwind Paperworks is an equal opportunity employer. We consider all qualified applicants without regard to race, color, religion, sex, sexual orientation, gender identity, national origin, disability or protected veteran status.</p><p>Reasonable accommodation<br>If you need a reasonable accommodation during the application process, please contact our people team.</p><p>Applicant privacy notice<br>We collect and process applicant data only to evaluate your application. Data is kept for 12 months and then deleted.<br></p>"
+    },
+    {
+      "id": 900002,
+      "url": "https://remotive.com/remote-jobs/software-dev/ai-engineer-900002",
+      "title": "AI Engineer, Applied LLM Products",
+      "company_name": "Lumenfield Labs",
+      "category": "Software Development",
+      "job_type": "full_time",
+      "publication_date": "2026-10-16T10:00:00",
+      "candidate_required_location": "USA",
+      "salary": "",
+      "description": "<p>Lumenfield Labs (fictional company for testing)</p><p>AI Engineer, Applied LLM Products</p><p>Remote (United States)</p><p>Lumenfield Labs builds writing tools for small nonprofits. We are hiring an AI Engineer to take our LLM features from prototype to production.</p><p>What you will do<br>- Build retrieval augmented generation (RAG) features over customer documents<br>- Design prompts and evaluation sets, and track quality over time<br>- Ship features in our Node.js and Python services<br>- Work with our designer on clear, accessible interfaces</p><p>Requirements<br>- 3+ years of professional software development<br>- Experience building applications on large language models<br>- Python<br>- Experience with RAG or semantic search<br>- Experience designing evaluations for model output</p><p>Nice to have<br>- TypeScript<br>- Running local models (Ollama or similar)<br>- Experience in a client services or agency setting</p><p>Compensation: $130,000 to $155,000 per year, plus equity.<br></p>"
+    }
+  ]
+}

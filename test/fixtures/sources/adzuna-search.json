@@ -1,0 +1,21 @@
+{
+  "count": 1,
+  "results": [
+    {
+      "id": "5550001",
+      "title": "<strong>WordPress</strong> Developer",
+      "company": {
+        "display_name": "Riverbend Web Co (fictional company for testing)"
+      },
+      "location": {
+        "display_name": "Riverton, New York"
+      },
+      "description": "Build and care for WordPress and WooCommerce sites for local clients. PHP and custom blocks...",
+      "redirect_url": "https://www.adzuna.com/land/ad/5550001",
+      "salary_min": 70000,
+      "salary_max": 90000,
+      "salary_is_predicted": "1",
+      "created": "2026-10-17T09:00:00Z"
+    }
+  ]
+}

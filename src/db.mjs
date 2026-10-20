@@ -114,6 +114,8 @@ export function openDb(file = DEFAULT_DB_PATH) {
   if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON');
+  // npm run search and the server can use the same file; wait briefly instead of failing on a lock.
+  db.exec('PRAGMA busy_timeout = 5000');
   migrate(db);
   return db;
 }
@@ -154,13 +156,17 @@ function inTransaction(db, fn) {
   }
 }
 
-// Stores a posting and where it came from. Returns the new job id.
-export function addJob(db, { description, title = null, company = null, location = null, url = null, source = 'paste', externalId = null }) {
+// Stores a posting and where it came from. Returns the new job id. Auto-search passes a dedupeKey
+// and inboxStatus 'new' so the job lands in the "New matches" inbox.
+export function addJob(
+  db,
+  { description, title = null, company = null, location = null, url = null, source = 'paste', externalId = null, dedupeKey = null, inboxStatus = 'none' },
+) {
   return inTransaction(db, () => {
     const jobId = Number(
       db
-        .prepare('INSERT INTO jobs (title, company, location, url, description) VALUES (?, ?, ?, ?, ?)')
-        .run(title, company, location, url, description).lastInsertRowid,
+        .prepare('INSERT INTO jobs (title, company, location, url, description, dedupe_key, inbox_status) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(title, company, location, url, description, dedupeKey, inboxStatus).lastInsertRowid,
     );
     db.prepare('INSERT INTO job_sources (job_id, source, external_id, url) VALUES (?, ?, ?, ?)').run(jobId, source, externalId, url);
     return jobId;
@@ -274,7 +280,8 @@ function applicationFrom(row) {
   return { status: row.status, appliedOn: row.applied_on, followUpOn: row.follow_up_on, notes: row.notes, updatedAt: row.updated_at };
 }
 
-// Every job, newest first, with its latest fit score and tracker entry. today is YYYY-MM-DD.
+// Jobs CG added or kept, newest first, with the latest fit score and tracker entry. Search results
+// still in the inbox, and dismissed ones, are left out. today is YYYY-MM-DD.
 export function listJobs(db, { today }) {
   const rows = db
     .prepare(
@@ -284,6 +291,7 @@ export function listJobs(db, { today }) {
        FROM jobs j
        LEFT JOIN analyses a ON a.id = (SELECT id FROM analyses WHERE job_id = j.id ORDER BY created_at DESC, id DESC LIMIT 1)
        LEFT JOIN applications ap ON ap.job_id = j.id
+       WHERE j.inbox_status IN ('none', 'kept')
        ORDER BY j.created_at DESC, j.id DESC`,
     )
     .all();
@@ -320,11 +328,106 @@ export function getJob(db, jobId) {
     company: row.company,
     location: row.location,
     url: row.url,
+    inboxStatus: row.inbox_status,
     description: row.description,
     preview: firstLine(row.description),
     createdAt: row.created_at,
     sources,
   };
+}
+
+// ---- Auto-search: inbox, duplicates, already-seen postings and the fetch log ----
+
+export const INBOX_STATUSES = ['new', 'kept', 'dismissed'];
+
+// The same job from two sources: company and title, ignoring case and punctuation.
+export function dedupeKey(company, title) {
+  const norm = (t) => String(t ?? '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const c = norm(company);
+  const t = norm(title);
+  return c && t ? `${c}|${t}` : null;
+}
+
+// A stored job with the same company and title, including pasted ones (which have no key yet).
+export function findDuplicateJob(db, key) {
+  if (!key) return null;
+  const hit = db.prepare('SELECT id FROM jobs WHERE dedupe_key = ?').get(key);
+  if (hit) return hit.id;
+  for (const row of db.prepare('SELECT id, title, company FROM jobs WHERE dedupe_key IS NULL AND title IS NOT NULL AND company IS NOT NULL').iterate()) {
+    if (dedupeKey(row.company, row.title) === key) return row.id;
+  }
+  return null;
+}
+
+// Records one more place a job was found. Returns false when that source and id were already known.
+export function addJobSource(db, jobId, { source, externalId = null, url = null }) {
+  return db.prepare('INSERT OR IGNORE INTO job_sources (job_id, source, external_id, url) VALUES (?, ?, ?, ?)').run(jobId, source, externalId, url).changes > 0;
+}
+
+// Returns true the first time a source's posting is seen, false every time after.
+export function markSeen(db, source, externalId) {
+  return db.prepare('INSERT OR IGNORE INTO sources_seen (source, external_id) VALUES (?, ?)').run(source, String(externalId)).changes > 0;
+}
+
+// Times are stored like 2026-10-20T08:15:00Z so they compare as text.
+export const isoSecond = (date) => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+export function recordFetch(db, source, ok, at = new Date()) {
+  db.prepare('INSERT INTO source_fetches (source, fetched_at, ok) VALUES (?, ?, ?)').run(source, isoSecond(at), ok ? 1 : 0);
+}
+
+// Fetch times for a source since a moment, oldest first.
+export function fetchesSince(db, source, since) {
+  return db.prepare('SELECT fetched_at FROM source_fetches WHERE source = ? AND fetched_at > ? ORDER BY fetched_at').all(source, isoSecond(since)).map((r) => r.fetched_at);
+}
+
+export function lastFetch(db, source) {
+  return db.prepare('SELECT fetched_at, ok FROM source_fetches WHERE source = ? ORDER BY fetched_at DESC, id DESC LIMIT 1').get(source) ?? null;
+}
+
+// The "New matches" inbox: best fit first, unscored last, each with every source it came from.
+export function listInbox(db) {
+  const rows = db
+    .prepare(
+      `SELECT j.id, j.title, j.company, j.location, j.url, j.created_at, a.fit_score, a.track, a.summary
+       FROM jobs j
+       LEFT JOIN analyses a ON a.id = (SELECT id FROM analyses WHERE job_id = j.id ORDER BY created_at DESC, id DESC LIMIT 1)
+       WHERE j.inbox_status = 'new'
+       ORDER BY a.fit_score IS NULL, a.fit_score DESC, j.created_at DESC, j.id DESC`,
+    )
+    .all();
+  const sources = db.prepare('SELECT source, url FROM job_sources WHERE job_id = ? ORDER BY id');
+  return rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    company: r.company,
+    location: r.location,
+    url: r.url,
+    createdAt: r.created_at,
+    fitScore: r.fit_score,
+    track: r.track,
+    summary: r.summary,
+    sources: sources.all(r.id).map((s) => ({ source: s.source, url: s.url })),
+  }));
+}
+
+// Inbox jobs with no analysis yet, oldest first, for the next scoring batch.
+export function unscoredInbox(db, limit) {
+  return db
+    .prepare(
+      `SELECT id FROM jobs j WHERE inbox_status = 'new' AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.job_id = j.id)
+       ORDER BY created_at, id LIMIT ?`,
+    )
+    .all(limit)
+    .map((r) => r.id);
+}
+
+export function countUnscoredInbox(db) {
+  return db.prepare("SELECT count(*) AS n FROM jobs j WHERE inbox_status = 'new' AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.job_id = j.id)").get().n;
+}
+
+export function setInboxStatus(db, jobId, status) {
+  db.prepare('UPDATE jobs SET inbox_status = ? WHERE id = ?').run(status, jobId);
 }
 
 // The job already stored for this source and id (a Greenhouse job, a Lever posting, a link), or null.

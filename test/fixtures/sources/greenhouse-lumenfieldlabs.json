@@ -1,0 +1,40 @@
+{
+  "jobs": [
+    {
+      "id": 4001,
+      "title": "AI Engineer, Applied LLM Products",
+      "company_name": "Lumenfield Labs",
+      "location": {
+        "name": "Remote (United States)"
+      },
+      "absolute_url": "https://job-boards.greenhouse.io/lumenfieldlabs/jobs/4001",
+      "updated_at": "2026-10-18T12:00:00-04:00",
+      "content": "&lt;p&gt;Lumenfield Labs (fictional company for testing)&lt;/p&gt;&lt;p&gt;AI Engineer, Applied LLM Products&lt;/p&gt;&lt;p&gt;Remote (United States)&lt;/p&gt;&lt;p&gt;Lumenfield Labs builds writing tools for small nonprofits. We are hiring an AI Engineer to take our LLM features from prototype to production.&lt;/p&gt;&lt;p&gt;What you will do&lt;br&gt;- Build retrieval augmented generation (RAG) features over customer documents&lt;br&gt;- Design prompts and evaluation sets, and track quality over time&lt;br&gt;- Ship features in our Node.js and Python services&lt;br&gt;- Work with our designer on clear, accessible interfaces&lt;/p&gt;&lt;p&gt;Requirements&lt;br&gt;- 3+ years of professional software development&lt;br&gt;- Experience building applications on large language models&lt;br&gt;- Python&lt;br&gt;- Experience with RAG or semantic search&lt;br&gt;- Experience designing evaluations for model output&lt;/p&gt;&lt;p&gt;Nice to have&lt;br&gt;- TypeScript&lt;br&gt;- Running local models (Ollama or similar)&lt;br&gt;- Experience in a client services or agency setting&lt;/p&gt;&lt;p&gt;Compensation: $130,000 to $155,000 per year, plus equity.&lt;br&gt;&lt;/p&gt;"
+    },
+    {
+      "id": 4002,
+      "title": "Account Executive, Nonprofit Sales",
+      "company_name": "Lumenfield Labs",
+      "location": {
+        "name": "Remote (United States)"
+      },
+      "absolute_url": "https://job-boards.greenhouse.io/lumenfieldlabs/jobs/4002",
+      "updated_at": "2026-10-18T12:00:00-04:00",
+      "content": "&lt;p&gt;Sell our LLM writing tools to nonprofits.&lt;/p&gt;&lt;p&gt;Pay: this role is commission only.&lt;/p&gt;&lt;p&gt;Lumenfield Labs is a fictional company for testing.&lt;/p&gt;"
+    },
+    {
+      "id": 4003,
+      "title": "Office Coordinator",
+      "company_name": "Lumenfield Labs",
+      "location": {
+        "name": "Riverton, NY"
+      },
+      "absolute_url": "https://job-boards.greenhouse.io/lumenfieldlabs/jobs/4003",
+      "updated_at": "2026-10-18T12:00:00-04:00",
+      "content": "&lt;p&gt;Keep our small office running: supplies, visitors and the shared calendar.&lt;/p&gt;&lt;p&gt;Lumenfield Labs is a fictional company for testing.&lt;/p&gt;"
+    }
+  ],
+  "meta": {
+    "total": 3
+  }
+}

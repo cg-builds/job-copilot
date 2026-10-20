@@ -65,7 +65,7 @@ export async function checkModel() {
   }
 }
 
-function scoreBadge(score) {
+export function scoreBadge(score) {
   if (score === null || score === undefined) return el('span', { className: 'score none', textContent: 'Not analyzed' });
   const band = score >= 70 ? 'high' : score >= 45 ? 'mid' : 'low';
   return el('span', { className: `score ${band}`, textContent: String(score), title: `Fit ${score} out of 100` });
@@ -281,6 +281,10 @@ function renderHeader(box, { job, analysis }) {
   const company = job.company || f.company;
   const location = job.location || f.location;
   const sources = job.sources.map((s) => SOURCE_NAMES[s.source] ?? s.source).join(', ');
+  // Credits the sources ask for, linked to the posting on their site.
+  const credits = job.sources
+    .filter((s) => s.url && (s.source === 'remotive' || s.source === 'adzuna'))
+    .flatMap((s) => (s.source === 'remotive' ? [' Listed via ', safeLink(s.url, 'Remotive'), '.'] : [' Listed on Adzuna (', safeLink(s.url, 'Jobs by Adzuna'), ').']));
   box.replaceChildren(
     el('h2', { className: 'job-title', textContent: jobTitle(job, analysis) }),
     el('p', { className: 'muted', hidden: !(company || location), textContent: [company, location].filter(Boolean).join(' · ') }),
@@ -290,6 +294,8 @@ function renderHeader(box, { job, analysis }) {
       `Added ${shortDate(job.createdAt)} from ${sources}.`,
       job.url ? ' ' : null,
       job.url ? safeLink(job.url, 'Open the original posting') : null,
+      job.url && credits.length ? '.' : null,
+      ...credits,
     ),
   );
 }

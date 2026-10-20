@@ -7,25 +7,31 @@ import { tmpdir } from 'node:os';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzePosting } from './src/analyze.mjs';
-import { OLLAMA } from './src/config.mjs';
+import { OLLAMA, SOURCES } from './src/config.mjs';
 import {
   APPLICATION_STATUSES,
+  INBOX_STATUSES,
   addJob,
   findJobBySource,
   getApplication,
   getJob,
   getLetter,
+  lastFetch,
   latestAnalysis,
   latestLetter,
+  listInbox,
   listJobs,
   openDb,
   saveAnalysis,
   saveApplication,
   saveLetter,
   schemaVersion,
+  setInboxStatus,
   updateLetter,
 } from './src/db.mjs';
 import { MAX_LETTER_CHARS, draftLetter, recheckFlags } from './src/letter.mjs';
+import { SEARCH_NEEDS_PROFILE, loadWatchlist, runSearch, summaryLines } from './src/search.mjs';
+import { adzunaKeys } from './src/sources/adzuna.mjs';
 import { FetchError, MAX_POSTING_TEXT, describeLink, fetchPosting, httpGet } from './src/fetch-posting.mjs';
 import { checkOllama } from './src/llm/ollama.mjs';
 import { LlmError } from './src/llm/schema.mjs';
@@ -73,9 +79,19 @@ function localDate(date = new Date()) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-// llmFetch, getPage and today are for tests: recorded model replies, recorded pages, a fixed date.
-export function createApp({ db, profileOptions = {}, publicDir = PUBLIC_DIR, llmFetch, getPage = httpGet, today = () => localDate() }) {
-  const ctx = { db, profileOptions, publicDir, llmFetch, getPage, today };
+// llmFetch, getPage, today, env and sleep are for tests: recorded model replies, recorded pages and
+// source replies, a fixed date, no Adzuna key, no delays between source requests.
+export function createApp({
+  db,
+  profileOptions = {},
+  publicDir = PUBLIC_DIR,
+  llmFetch,
+  getPage = httpGet,
+  today = () => localDate(),
+  env = process.env,
+  sleep,
+}) {
+  const ctx = { db, profileOptions, publicDir, llmFetch, getPage, today, env, sleep };
   ctx.runner = createRunner(ctx);
   const server = createServer(async (req, res) => {
     try {
@@ -104,6 +120,9 @@ const ROUTES = [
   [/^\/api\/jobs\/(\d{1,12})\/application$/, { PATCH: updateApplication }],
   [/^\/api\/jobs\/(\d{1,12})\/letter$/, { POST: startLetter }],
   [/^\/api\/letters\/(\d{1,12})$/, { PATCH: saveLetterEdits }],
+  [/^\/api\/inbox$/, { GET: inbox }],
+  [/^\/api\/search$/, { POST: startSearch }],
+  [/^\/api\/jobs\/(\d{1,12})\/inbox$/, { PATCH: updateInbox }],
 ];
 
 async function handle(req, res, ctx) {
@@ -341,11 +360,71 @@ function updateApplication(req, res, ctx, id, body) {
   sendJson(res, 200, { application: saveApplication(ctx.db, job.id, changes) });
 }
 
+// ---- Auto-search inbox ----
+
+function sourceStatus(ctx) {
+  return Object.entries(SOURCES).map(([source, rule]) => ({
+    source,
+    name: rule.name,
+    last: lastFetch(ctx.db, source)?.fetched_at ?? null,
+    perDay: rule.perDay ?? null,
+    enabled: source !== 'adzuna' || Boolean(adzunaKeys(ctx.env)),
+  }));
+}
+
+function inbox(req, res, ctx) {
+  const profile = loadProfile(ctx.profileOptions);
+  const watchlist = loadWatchlist({ dataDir: ctx.profileOptions.dataDir });
+  sendJson(res, 200, {
+    jobs: listInbox(ctx.db),
+    run: ctx.runner.get('search', 0),
+    canSearch: profile.source === 'data',
+    needsProfile: profile.source === 'data' ? null : SEARCH_NEEDS_PROFILE,
+    watchlist: { found: watchlist.found, companies: watchlist.companies, searches: watchlist.searches, problems: watchlist.problems },
+    sources: sourceStatus(ctx),
+  });
+}
+
+function startSearch(req, res, ctx, body) {
+  onlyKeys(body, []);
+  if (loadProfile(ctx.profileOptions).source !== 'data') throw new HttpError(409, SEARCH_NEEDS_PROFILE);
+  const watchlist = loadWatchlist({ dataDir: ctx.profileOptions.dataDir });
+  if (!watchlist.companies.length && !watchlist.searches.length) {
+    throw new HttpError(409, watchlist.found ? 'The watchlist has no companies and no search terms.' : watchlist.problems[0]);
+  }
+  const { run, started } = ctx.runner.start('search', 0);
+  sendJson(res, started ? 202 : 200, { run });
+}
+
+// { status }: keep a match (it joins the job list), dismiss it, or put it back in the inbox.
+function updateInbox(req, res, ctx, id, body) {
+  onlyKeys(body, ['status']);
+  if (!INBOX_STATUSES.includes(body.status)) throw new HttpError(400, `status must be one of ${INBOX_STATUSES.join(', ')}.`);
+  const job = jobOr404(ctx, id);
+  setInboxStatus(ctx.db, job.id, body.status);
+  sendJson(res, 200, { job: getJob(ctx.db, job.id) });
+}
+
 const isActive = (run) => run?.state === 'queued' || run?.state === 'running';
 
 // What each kind of background run does. run.stage is shown on the page while it runs.
 const TASK_RUNS = {
-  async analyze(ctx, job, run) {
+  async search(ctx, id, run) {
+    const profile = loadProfile(ctx.profileOptions);
+    run.summary = await runSearch({
+      db: ctx.db,
+      profile,
+      watchlist: loadWatchlist({ dataDir: ctx.profileOptions.dataDir }),
+      get: ctx.getPage,
+      env: ctx.env,
+      llmFetch: ctx.llmFetch,
+      ...(ctx.sleep ? { sleep: ctx.sleep } : {}),
+      onProgress: (text) => (run.stage = text),
+    });
+    run.lines = summaryLines(run.summary);
+  },
+  async analyze(ctx, jobId, run) {
+    const job = getJob(ctx.db, jobId);
     const analysis = await analyzePosting({
       posting: job.description,
       profile: loadProfile(ctx.profileOptions),
@@ -354,7 +433,8 @@ const TASK_RUNS = {
     });
     run.analysisId = saveAnalysis(ctx.db, job.id, analysis);
   },
-  async letter(ctx, job, run) {
+  async letter(ctx, jobId, run) {
+    const job = getJob(ctx.db, jobId);
     const analysis = latestAnalysis(ctx.db, job.id);
     if (!analysis) {
       throw new LlmError('There is no analysis to build the letter from (the analysis did not finish). Analyze the job, then draft again.', { kind: 'no_analysis' });
@@ -365,17 +445,17 @@ const TASK_RUNS = {
   },
 };
 
-// Runs analyses and letter drafts in the background, one at a time (the local model handles one
+// Runs analyses, letter drafts and searches in the background, one at a time (the local model handles one
 // request at a time anyway). The page polls the job to follow progress, so no request waits on the model.
 function createRunner(ctx) {
   const runs = new Map();
   let queue = Promise.resolve();
 
-  async function execute(kind, jobId, run) {
+  async function execute(kind, id, run) {
     run.state = 'running';
     run.startedAt = new Date().toISOString();
     try {
-      await TASK_RUNS[kind](ctx, getJob(ctx.db, jobId), run);
+      await TASK_RUNS[kind](ctx, id, run);
       run.state = 'done';
     } catch (err) {
       run.state = 'failed';
@@ -383,7 +463,7 @@ function createRunner(ctx) {
         run.error = { message: err.message, kind: err.kind, raw: err.raw, details: err.details };
       } else {
         console.error(err);
-        const what = kind === 'letter' ? 'The letter draft' : 'The analysis';
+        const what = { letter: 'The letter draft', search: 'The search', analyze: 'The analysis' }[kind];
         run.error = { message: `${what} failed on the server. Details are in the terminal.`, kind: 'server', raw: null, details: [] };
       }
     }
@@ -391,15 +471,16 @@ function createRunner(ctx) {
   }
 
   return {
-    get: (kind, jobId) => runs.get(`${kind}:${jobId}`) ?? null,
-    // kind is 'analyze' or 'letter'. A run already queued or running for the same job is reused.
-    start(kind, jobId) {
-      const key = `${kind}:${jobId}`;
+    get: (kind, id) => runs.get(`${kind}:${id}`) ?? null,
+    // kind is analyze or letter (id is the job), or search (id is 0). A run already queued or running
+    // for the same kind and id is reused.
+    start(kind, id) {
+      const key = `${kind}:${id}`;
       const current = runs.get(key);
       if (isActive(current)) return { run: current, started: false };
       const run = { kind, state: 'queued', stage: null, queuedAt: new Date().toISOString(), startedAt: null, finishedAt: null, error: null, analysisId: null, letterId: null };
       runs.set(key, run);
-      queue = queue.then(() => execute(kind, jobId, run));
+      queue = queue.then(() => execute(kind, id, run));
       return { run, started: true };
     },
     // Resolves when every queued run has finished (for tests).

@@ -147,7 +147,7 @@ function requestOnce(url, { accept, lookup, signal, maxBytes }) {
       }
       if (Number(res.headers['content-length']) > maxBytes) {
         req.destroy();
-        return reject(tooLarge());
+        return reject(tooLarge(maxBytes));
       }
       const encoding = String(res.headers['content-encoding'] ?? '').trim().toLowerCase();
       const decoder = DECODERS[encoding]?.();
@@ -159,7 +159,7 @@ function requestOnce(url, { accept, lookup, signal, maxBytes }) {
         if (size > maxBytes) {
           req.destroy();
           stream.destroy();
-          reject(tooLarge());
+          reject(tooLarge(maxBytes));
         } else {
           chunks.push(chunk);
         }
@@ -172,8 +172,8 @@ function requestOnce(url, { accept, lookup, signal, maxBytes }) {
   });
 }
 
-function tooLarge() {
-  return new FetchError(`The page is bigger than ${MAX_PAGE_BYTES / 1024 / 1024} MB, more than a job posting should be. ${PASTE}`, 'too_large');
+function tooLarge(maxBytes = MAX_PAGE_BYTES) {
+  return new FetchError(`The page is bigger than ${maxBytes / 1024 / 1024} MB, more than a job posting should be. ${PASTE}`, 'too_large');
 }
 
 function decodeBody(buffer, contentType = '') {

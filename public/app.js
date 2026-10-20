@@ -1,5 +1,6 @@
 // Page entry: the router for the views, plus the profile view (the resume and preferences the
 // app scores jobs against). Text is always added with textContent, never parsed as HTML.
+import { showInbox } from './inbox.js';
 import { showAdd, showJob, showJobs, checkModel } from './jobs.js';
 import { $, TRACK_NAMES, el, getJson } from './ui.js';
 
@@ -92,9 +93,9 @@ function showBanner(text, kind = 'info') {
   banner.hidden = false;
 }
 
-const VIEWS = ['jobs', 'add', 'job', 'profile'];
+const VIEWS = ['jobs', 'inbox', 'add', 'job', 'profile'];
 
-// #/jobs (default), #/add, #/job/12, #/profile
+// #/jobs (default), #/inbox, #/add, #/job/12, #/profile
 function route() {
   const [, name = 'jobs', id] = /^#\/(\w+)(?:\/(\d+))?/.exec(location.hash) ?? [];
   const view = VIEWS.includes(name) && (name !== 'job' || id) ? name : 'jobs';
@@ -103,6 +104,7 @@ function route() {
     link.classList.toggle('current', link.getAttribute('href') === `#/${view}`);
   }
   if (view === 'jobs') showJobs();
+  else if (view === 'inbox') showInbox();
   else if (view === 'add') showAdd();
   else if (view === 'job') showJob(Number(id));
   if (view !== 'profile') checkModel();

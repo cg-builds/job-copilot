@@ -1,0 +1,29 @@
+[
+  {
+    "id": "1a2b3c4d-0000-4000-8000-00000000c0de",
+    "text": "WordPress Developer",
+    "hostedUrl": "https://jobs.lever.co/cedarquill/1a2b3c4d-0000-4000-8000-00000000c0de",
+    "categories": {
+      "commitment": "Full-time",
+      "location": "Riverton, NY",
+      "team": "Web"
+    },
+    "workplaceType": "hybrid",
+    "descriptionPlain": "WordPress Developer\nCedar & Quill Agency (fictional company for testing)\nHybrid: Riverton, NY office two days a week\n\nAbout the role\nCedar & Quill builds websites for museums, libraries and small businesses in the Hudson Valley. You will own sites from first build to long-term care.\n\nResponsibilities\n- Build custom block themes and Gutenberg blocks\n- Maintain and extend WooCommerce stores\n- Keep sites fast and accessible (WCAG 2.1 AA)\n- Mentor a junior developer\n\nMust have\n- 4+ years building WordPress sites professionally\n- PHP and modern JavaScript\n- Custom Gutenberg block development\n- WooCommerce\n- Accessibility testing\n\nBonus\n- WP-CLI and automated deploys\n- Experience with headless WordPress\n",
+    "description": "<p>WordPress Developer<br>Cedar &amp; Quill Agency (fictional company for testing)<br>Hybrid: Riverton, NY office two days a week</p><p>About the role<br>Cedar &amp; Quill builds websites for museums, libraries and small businesses in the Hudson Valley. You will own sites from first build to long-term care.</p><p>Responsibilities<br>- Build custom block themes and Gutenberg blocks<br>- Maintain and extend WooCommerce stores<br>- Keep sites fast and accessible (WCAG 2.1 AA)<br>- Mentor a junior developer</p><p>Must have<br>- 4+ years building WordPress sites professionally<br>- PHP and modern JavaScript<br>- Custom Gutenberg block development<br>- WooCommerce<br>- Accessibility testing</p><p>Bonus<br>- WP-CLI and automated deploys<br>- Experience with headless WordPress<br></p>",
+    "lists": [],
+    "additionalPlain": ""
+  },
+  {
+    "id": "1a2b3c4d-0000-4000-8000-00000000beef",
+    "text": "Bookkeeper",
+    "hostedUrl": "https://jobs.lever.co/cedarquill/1a2b3c4d-0000-4000-8000-00000000beef",
+    "categories": {
+      "commitment": "Part-time",
+      "location": "Riverton, NY",
+      "team": "Operations"
+    },
+    "descriptionPlain": "Keep the books for a small agency. Cedar & Quill Agency is a fictional company for testing.",
+    "lists": []
+  }
+]

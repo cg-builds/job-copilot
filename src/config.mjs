@@ -26,3 +26,20 @@ export const TASKS = {
 
 // Cover letters: the style check flags anything longer than this many words.
 export const LETTER_MAX_WORDS = 350;
+
+// Auto-search sources (SPEC.md, "Job sources"). delayMs is the pause between two requests to the
+// same source; perDay and perMinute are checked against the fetch log in the database.
+export const SOURCES = {
+  greenhouse: { name: 'Greenhouse', delayMs: 1500 },
+  lever: { name: 'Lever', delayMs: 1500 },
+  remotive: { name: 'Remotive', delayMs: 31000, perDay: 4, perMinute: 2 },
+  adzuna: { name: 'Adzuna', delayMs: 2000, perDay: 20, perMinute: 2, country: 'us' },
+};
+
+export const SEARCH = {
+  // Scoring takes about 25 seconds a job, so each run scores at most this many; the rest wait.
+  maxScorePerRun: 10,
+  // A big company's Greenhouse board with full descriptions is around 10 MB.
+  maxBoardBytes: 40 * 1024 * 1024,
+  timeoutMs: 60 * 1000,
+};

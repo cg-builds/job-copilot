@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
@@ -558,4 +558,104 @@ test('a letter reply that fails validation twice is shown with the raw reply', a
   assert.equal(letterRun.error.kind, 'invalid_reply');
   assert.equal(letterRun.error.raw, '{"title": ""}');
   assert.ok(letterRun.error.details.length > 0);
+});
+
+// ---- Milestone 5: auto-search and the "New matches" inbox ----
+
+test('the example profile never searches real sources', async () => {
+  const inbox = (await getJson('/api/inbox')).body;
+  assert.equal(inbox.canSearch, false);
+  assert.match(inbox.needsProfile, /needs your own resume/);
+  assert.deepEqual(inbox.jobs, []);
+  const res = await call('POST', '/api/search', {});
+  assert.equal(res.status, 409);
+  assert.match(res.body.error, /needs your own resume/);
+  assert.equal(pages.filter((u) => /greenhouse|lever|remotive|adzuna/.test(u) && !u.includes('harborlane')).length, 0);
+});
+
+test('a search runs in the background and fills the inbox; matches can be kept or dismissed', async () => {
+  // A data folder with a copy of the fictional profile and a fictional watchlist (never data/).
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-copilot-search-'));
+  copyFileSync(join(DEFAULT_EXAMPLES_DIR, 'resume.md'), join(dataDir, 'resume.md'));
+  copyFileSync(join(DEFAULT_EXAMPLES_DIR, 'preferences.json'), join(dataDir, 'preferences.json'));
+  writeFileSync(
+    join(dataDir, 'watchlist.json'),
+    JSON.stringify({ companies: [{ name: 'Lumenfield Labs', source: 'greenhouse', board: 'lumenfieldlabs' }, { name: 'Cedar & Quill Agency', source: 'lever', board: 'cedarquill' }], searches: ['AI engineer'] }),
+  );
+  const fetched = [];
+  let release;
+  const hold = new Promise((resolve) => (release = resolve));
+  const sourcePages = async (url) => {
+    fetched.push(url);
+    await hold;
+    if (url.includes('/boards/lumenfieldlabs/')) return { status: 200, headers: {}, body: fixture('sources/greenhouse-lumenfieldlabs.json'), url };
+    if (url.includes('/postings/cedarquill')) return { status: 200, headers: {}, body: fixture('sources/lever-cedarquill.json'), url };
+    if (url.startsWith('https://remotive.com/')) return { status: 200, headers: {}, body: fixture('sources/remotive-search.json'), url };
+    return { status: 404, headers: {}, body: '', url };
+  };
+  const scoring = async (url, init) => {
+    if (url.endsWith('/api/tags')) return new Response(JSON.stringify({ models: [{ name: 'qwen3.8:27b', model: 'qwen3.8:27b' }] }));
+    const body = JSON.parse(init.body);
+    const task = body.format.properties.fit_score ? 'score' : 'extract';
+    const text = body.messages.at(-1).content;
+    const name = /Lumenfield/.test(text) ? 'ai-engineer-lumenfield' : /Cedar & Quill/.test(text) ? 'wordpress-developer-cedar-quill' : 'fullstack-northwind-long';
+    return new Response(fixture(`ollama/${name}.${task}.json`));
+  };
+  const app = createApp({ db: openDb(':memory:'), profileOptions: { dataDir, examplesDir: DEFAULT_EXAMPLES_DIR }, llmFetch: scoring, getPage: sourcePages, env: {}, sleep: async () => {}, today: () => TODAY });
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
+  const at = app.address().port;
+  const send = (method, path, body, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const all = { host: `127.0.0.1:${at}`, origin: `http://127.0.0.1:${at}`, 'content-type': 'application/json', ...headers };
+      const req = request({ host: '127.0.0.1', port: at, path, method, headers: all }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => (text += chunk));
+        res.on('end', () => resolve({ status: res.statusCode, body: text ? JSON.parse(text) : null }));
+      });
+      req.on('error', reject);
+      req.end(body === undefined ? '' : JSON.stringify(body));
+    });
+
+  try {
+    let inbox = (await send('GET', '/api/inbox')).body;
+    assert.equal(inbox.canSearch, true);
+    assert.equal(inbox.watchlist.companies.length, 2);
+    assert.deepEqual(inbox.sources.map((s) => [s.source, s.enabled]), [['greenhouse', true], ['lever', true], ['remotive', true], ['adzuna', false]]);
+
+    assert.equal((await send('POST', '/api/search', { force: true })).status, 400);
+    assert.equal((await send('POST', '/api/search', {}, { origin: 'http://evil.example' })).status, 403);
+    const started = await send('POST', '/api/search', {});
+    assert.equal(started.status, 202);
+    assert.equal((await send('POST', '/api/search', {})).status, 200, 'a second click joins the running search');
+    assert.equal((await send('GET', '/api/inbox')).body.run.state, 'running');
+    release();
+    await app.runner.idle();
+
+    inbox = (await send('GET', '/api/inbox')).body;
+    assert.equal(inbox.run.state, 'done');
+    assert.match(inbox.run.lines.join('\n'), /New in the inbox: 3\. Scored this run: 3/);
+    assert.equal(inbox.jobs.length, 3);
+    assert.ok(inbox.jobs.every((j) => typeof j.fitScore === 'number'));
+    assert.ok(inbox.sources.find((s) => s.source === 'remotive').last, 'the fetch is logged for the rate limit');
+    assert.equal(fetched.filter((u) => u.startsWith('https://remotive.com/')).length, 1);
+    assert.equal((await send('GET', '/api/jobs')).body.jobs.length, 0, 'matches wait in the inbox');
+
+    const [best, next] = inbox.jobs;
+    for (const [body, error] of [[{}, /status must be one of/], [{ status: 'deleted' }, /status must be one of/], [{ status: 'kept', note: 'x' }, /Unknown field: note/]]) {
+      const res = await send('PATCH', `/api/jobs/${best.id}/inbox`, body);
+      assert.equal(res.status, 400);
+      assert.match(res.body.error, error);
+    }
+    assert.equal((await send('PATCH', '/api/jobs/424242/inbox', { status: 'kept' })).status, 404);
+    assert.equal((await send('PATCH', `/api/jobs/${best.id}/inbox`, { status: 'kept' })).body.job.inboxStatus, 'kept');
+    assert.equal((await send('PATCH', `/api/jobs/${next.id}/inbox`, { status: 'dismissed' })).status, 200);
+
+    inbox = (await send('GET', '/api/inbox')).body;
+    assert.equal(inbox.jobs.length, 1);
+    assert.deepEqual((await send('GET', '/api/jobs')).body.jobs.map((j) => j.id), [best.id], 'kept jobs join the job list');
+  } finally {
+    await new Promise((resolve) => app.close(resolve));
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });

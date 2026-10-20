@@ -576,3 +576,49 @@ ul.flags {
     margin-left: 0;
   }
 }
+
+/* New matches */
+
+ul.matches {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.match {
+  display: flex;
+  gap: 0.9rem;
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.match:first-child {
+  border-top: 0;
+}
+
+.match-score {
+  flex: 0 0 3rem;
+}
+
+.match-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.match-title {
+  font-weight: 600;
+}
+
+.match-body p {
+  margin: 0.3rem 0;
+}
+
+.match .actions {
+  margin-top: 0.5rem;
+}
+
+.search-summary ul {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+  font-size: 0.88rem;
+}

@@ -1,0 +1,144 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --text: #1d2330;
+  --muted: #5d6677;
+  --border: #dde1e8;
+  --accent: #2f5bd3;
+  --info-bg: #e8effd;
+  --warn-bg: #fff4dc;
+  --error-bg: #fde8e8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171d;
+    --card: #1d212a;
+    --text: #e6e9ef;
+    --muted: #9aa3b4;
+    --border: #2e3442;
+    --accent: #8aa8ff;
+    --info-bg: #1e2a45;
+    --warn-bg: #3a3020;
+    --error-bg: #432325;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 1rem 1.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+
+.top h1 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.status {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+main {
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.card h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.1rem;
+}
+
+.banner {
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  background: var(--info-bg);
+}
+
+.banner.error {
+  background: var(--error-bg);
+}
+
+.problems {
+  padding: 0.75rem 1rem 0.75rem 2rem;
+  border-radius: 8px;
+  background: var(--warn-bg);
+}
+
+.prefs {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.4rem 1.25rem;
+  margin: 0;
+}
+
+.prefs dt {
+  color: var(--muted);
+}
+
+.prefs dd {
+  margin: 0;
+}
+
+@media (max-width: 34rem) {
+  .prefs {
+    grid-template-columns: 1fr;
+  }
+
+  .prefs dd {
+    margin-bottom: 0.5rem;
+  }
+}
+
+.resume h3 {
+  font-size: 1.3rem;
+  margin: 0 0 0.25rem;
+}
+
+.resume h4 {
+  font-size: 1.05rem;
+  margin: 1.25rem 0 0.4rem;
+  color: var(--accent);
+}
+
+.resume h5,
+.resume h6 {
+  font-size: 1rem;
+  margin: 1rem 0 0.3rem;
+}
+
+.resume p,
+.resume ul {
+  margin: 0.4rem 0;
+}
+
+.resume code {
+  font-size: 0.9em;
+}

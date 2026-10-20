@@ -1,0 +1,10 @@
+{
+  "tracks": ["ai", "wordpress"],
+  "location": { "remote": true, "hybridNear": "Riverton, NY", "maxCommuteMiles": 40 },
+  "salaryFloor": 85000,
+  "dealbreakers": ["unpaid", "commission only", "relocation required"],
+  "keywords": {
+    "ai": ["LLM", "AI engineer", "prompt engineering", "RAG", "evaluation"],
+    "wordpress": ["WordPress", "PHP", "Gutenberg", "WooCommerce", "front-end"]
+  }
+}

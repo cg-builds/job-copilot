@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { analyzePosting, cleanQuote, plain, quoteFound, trimPosting } from '../src/analyze.mjs';
+import { analyzePosting, cleanQuote, inHybridArea, plain, quoteFound, trimPosting } from '../src/analyze.mjs';
 import { addJob, latestAnalysis, openDb, saveAnalysis } from '../src/db.mjs';
 import { DEFAULT_EXAMPLES_DIR, loadProfile } from '../src/profile.mjs';
 
@@ -145,6 +145,35 @@ test('a salary that is not in the posting is dropped, never guessed', async () =
   });
   assert.equal(unquoted.fields.salary_min, null);
   assert.match(unquoted.checks[0], /without quoting the posting/);
+});
+
+test('the hybridNear area is matched by its state name, never inside other words', () => {
+  const prefs = profile.preferences; // hybridNear "Riverton, NY"
+  for (const place of ['Poughkeepsie, NY', 'New York City', 'NYC or remote', 'Brooklyn, New York']) assert.equal(inHybridArea(place, prefs), true, place);
+  for (const place of ['Austin, TX', 'Sunnyvale, CA', 'York, PA', 'Remote']) assert.equal(inHybridArea(place, prefs), false, place);
+  assert.equal(inHybridArea(null, prefs), null);
+  assert.equal(inHybridArea('Austin, TX', { ...prefs, location: { ...prefs.location, hybridNear: null } }), null);
+});
+
+test('a hybrid or on-site job outside the hybridNear area is capped and says why', async () => {
+  const recordedScore = recordedData('wordpress-developer-cedar-quill.score');
+  const inArea = await analyze('wordpress-developer-cedar-quill');
+  assert.equal(inArea.fitScore, recordedScore.fit_score, 'Riverton, NY is in the area');
+
+  const hybrid = await analyze('wordpress-developer-cedar-quill', { extract: (e) => ({ ...e, location: 'Austin, TX' }) });
+  assert.equal(hybrid.fitScore, 40);
+  assert.equal(hybrid.gaps[0], 'Hybrid job outside NY');
+  assert.deepEqual(hybrid.gaps.slice(1), recordedScore.gaps);
+
+  const onsite = await analyze('wordpress-developer-cedar-quill', { extract: (e) => ({ ...e, location: 'Austin, TX', remote: 'onsite' }) });
+  assert.equal(onsite.gaps[0], 'On-site job outside NY');
+
+  const remote = await analyze('wordpress-developer-cedar-quill', { extract: (e) => ({ ...e, location: 'Austin, TX', remote: 'remote' }) });
+  assert.equal(remote.fitScore, recordedScore.fit_score);
+
+  const unknown = await analyze('wordpress-developer-cedar-quill', { extract: (e) => ({ ...e, location: null }) });
+  assert.equal(unknown.fitScore, recordedScore.fit_score);
+  assert.deepEqual(unknown.checks, ['Hybrid job with no location stated: check that it is in NY.']);
 });
 
 test('Ollama being down stops the analysis with a plain message', async () => {

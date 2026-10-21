@@ -76,6 +76,21 @@ test('dealbreakers are ignored inside benefits boilerplate', () => {
   assert.equal(filterPosting({ title: 'WordPress Developer', text: 'PHP and WordPress.' }, aiOnly).reason, 'keywords', 'only the chosen tracks count');
 });
 
+test('hybrid or on-site postings are kept only inside the hybridNear area', () => {
+  const prefs = profile.preferences; // hybridNear "Riverton, NY"
+  const job = (location, text, source = 'greenhouse') => ({ source, title: 'WordPress Developer', location, text });
+  assert.deepEqual(filterPosting(job('Austin, TX', 'Hybrid, 3 days a week in our office.'), prefs), { keep: false, reason: 'location', phrase: 'hybrid' });
+  assert.deepEqual(filterPosting(job('Chicago, IL', 'This role is on-site.'), prefs), { keep: false, reason: 'location', phrase: 'on-site' });
+  assert.deepEqual(filterPosting(job('New York, NY', 'Hybrid, 3 days a week in our office.'), prefs), { keep: true });
+  assert.deepEqual(filterPosting(job('Poughkeepsie, NY', 'Onsite two days a week.'), prefs), { keep: true });
+  assert.deepEqual(filterPosting(job('Austin, TX', 'Fully remote WordPress work.'), prefs), { keep: true }, 'no hybrid or on-site wording');
+  assert.deepEqual(filterPosting(job('Remote, US', 'Remote, with an on-site team week each year.'), prefs), { keep: true });
+  assert.deepEqual(filterPosting(job('USA', 'Hybrid teams welcome.', 'remotive'), prefs), { keep: true }, 'Remotive only lists remote jobs');
+  assert.deepEqual(filterPosting(job(null, 'Hybrid role.'), prefs), { keep: true }, 'no location is left to the scorer');
+  const noArea = { ...prefs, location: { ...prefs.location, hybridNear: null } };
+  assert.deepEqual(filterPosting(job('Austin, TX', 'Hybrid role.'), noArea), { keep: true }, 'no rule without hybridNear');
+});
+
 test('a search fills the inbox: filters, merges duplicates, scores, and survives a missing board', async () => {
   const db = openDb(':memory:');
   const { summary, sleeps } = await search(db);
@@ -89,7 +104,7 @@ test('a search fills the inbox: filters, merges duplicates, scores, and survives
   assert.match(summary.sources[2].message, /no job board called "nosuchboard"/);
   assert.equal(summary.found, 7);
   assert.equal(summary.duplicates, 1, 'the Lumenfield job is on Greenhouse and Remotive');
-  assert.deepEqual(summary.filtered, { dealbreaker: 1, keywords: 2 });
+  assert.deepEqual(summary.filtered, { dealbreaker: 1, location: 0, keywords: 2 });
   assert.equal(summary.added.length, 3);
   assert.equal(summary.scored, 3);
   assert.equal(summary.unscored, 0);
@@ -107,7 +122,7 @@ test('a search fills the inbox: filters, merges duplicates, scores, and survives
 
   const lines = summaryLines(summary).join('\n');
   assert.match(lines, /New in the inbox: 3\. Scored this run: 3/);
-  assert.match(lines, /Filtered out: 1 by dealbreakers, 2 with none of your keywords/);
+  assert.match(lines, /Filtered out: 1 by dealbreakers, 0 hybrid or on-site outside your area, 2 with none of your keywords/);
 });
 
 test('postings already seen are never added or scored twice', async () => {

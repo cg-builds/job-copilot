@@ -135,6 +135,34 @@ export function quoteFound(quote, source) {
   return q.length >= 3 && normalize(source).includes(q);
 }
 
+// Hybrid and on-site jobs only count inside the area of preferences.location.hybridNear: its last
+// part ("NY" in "Hyde Park, NY"), written as that name or one of the other names listed here.
+const AREA_NAMES = { NY: ['NY', 'NYC', 'New York'] };
+const OUT_OF_AREA_MAX_SCORE = 40;
+
+export function hybridArea(preferences) {
+  return preferences.location.hybridNear?.split(',').at(-1).trim() || null;
+}
+
+// true or false, or null when hybridNear is not set or there is no location to check.
+export function inHybridArea(location, preferences) {
+  const area = hybridArea(preferences);
+  if (!area || !location) return null;
+  const names = AREA_NAMES[area.toUpperCase()] ?? [area];
+  return names.some((name) => new RegExp(`(^|[^\\p{L}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}])`, 'iu').test(location));
+}
+
+// A hybrid or on-site job outside the area is capped and its first gap says why. With no location
+// stated, CG is asked to check it instead.
+function applyAreaRule(fields, preferences, fitScore, gaps, checks) {
+  if (!['hybrid', 'onsite'].includes(fields.remote)) return { fitScore, gaps };
+  const kind = fields.remote === 'hybrid' ? 'Hybrid' : 'On-site';
+  const inArea = inHybridArea(fields.location, preferences);
+  if (inArea === null && hybridArea(preferences)) checks.push(`${kind} job with no location stated: check that it is in ${hybridArea(preferences)}.`);
+  if (inArea !== false) return { fitScore, gaps };
+  return { fitScore: Math.min(fitScore, OUT_OF_AREA_MAX_SCORE), gaps: [`${kind} job outside ${hybridArea(preferences)}`, ...gaps] };
+}
+
 // Salary must come from a sentence that is really in the posting; otherwise it is dropped.
 function checkSalary(fields, postingText, checks) {
   const salary = { ...fields };
@@ -217,13 +245,15 @@ export async function analyzePosting({ posting, profile, provider, fetch, onProg
     fetch,
   });
 
+  const requirements = checkEvidence(score.data.requirements, profile.resume, checks);
+  const area = applyAreaRule(fields, profile.preferences, score.data.fit_score, score.data.gaps.map(plain), checks);
   return {
     fields,
     track: fields.track,
-    fitScore: score.data.fit_score,
+    fitScore: area.fitScore,
     summary: plain(score.data.summary),
-    gaps: score.data.gaps.map(plain),
-    requirements: checkEvidence(score.data.requirements, profile.resume, checks),
+    gaps: area.gaps,
+    requirements,
     checks,
     trimmed: { removed: trimmed.removed, truncated: trimmed.truncated },
     models: { extract: extract.model, score: score.model },

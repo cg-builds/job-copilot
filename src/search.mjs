@@ -5,7 +5,7 @@
 // npm run search [-- --no-score] [-- --max-score=5]
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { analyzePosting, trimPosting } from './analyze.mjs';
+import { analyzePosting, inHybridArea, trimPosting } from './analyze.mjs';
 import { SEARCH, SOURCES } from './config.mjs';
 import {
   addJob,
@@ -113,12 +113,19 @@ export function firstMatch(text, phrases) {
   return null;
 }
 
+const WORKPLACE_WORDS = ['hybrid', 'on-site', 'onsite'];
+
 // { keep: true } or { keep: false, reason, phrase }. Dealbreakers are checked without benefits and
 // legal boilerplate, so "unpaid leave" in a benefits list does not reject a job.
+// A posting that mentions hybrid or on-site work must be located in the hybridNear area. Remote
+// locations, Remotive (remote jobs only) and postings with no location are left to the scorer.
 export function filterPosting(posting, preferences) {
   const body = `${posting.title ?? ''}\n${trimPosting(posting.text).text}`;
   const breaker = firstMatch(body, preferences.dealbreakers);
   if (breaker) return { keep: false, reason: 'dealbreaker', phrase: breaker };
+  const workplace = firstMatch(body, WORKPLACE_WORDS);
+  const remote = posting.source === 'remotive' || firstMatch(posting.location ?? '', ['remote']);
+  if (workplace && !remote && inHybridArea(posting.location, preferences) === false) return { keep: false, reason: 'location', phrase: workplace };
   const keywords = preferences.tracks.flatMap((t) => preferences.keywords[t] ?? []);
   if (keywords.length && !firstMatch(body, keywords)) return { keep: false, reason: 'keywords', phrase: null };
   return { keep: true };
@@ -163,7 +170,7 @@ export async function runSearch({
   score = true,
   onProgress = () => {},
 }) {
-  const summary = { sources: [], found: 0, seen: 0, duplicates: 0, filtered: { dealbreaker: 0, keywords: 0 }, added: [], scored: 0, scoreProblems: [], unscored: 0 };
+  const summary = { sources: [], found: 0, seen: 0, duplicates: 0, filtered: { dealbreaker: 0, location: 0, keywords: 0 }, added: [], scored: 0, scoreProblems: [], unscored: 0 };
 
   const plan = [
     ...watchlist.companies.map((c) => ({
@@ -272,7 +279,7 @@ export function summaryLines(summary) {
   lines.push(
     '',
     `Postings found: ${summary.found}. Already seen: ${summary.seen}. Duplicates merged: ${summary.duplicates}.`,
-    `Filtered out: ${filtered.dealbreaker} by dealbreakers, ${filtered.keywords} with none of your keywords.`,
+    `Filtered out: ${filtered.dealbreaker} by dealbreakers, ${filtered.location} hybrid or on-site outside your area, ${filtered.keywords} with none of your keywords.`,
     `New in the inbox: ${summary.added.length}. Scored this run: ${summary.scored}. Still unscored in the inbox: ${summary.unscored}.`,
     ...summary.scoreProblems,
   );

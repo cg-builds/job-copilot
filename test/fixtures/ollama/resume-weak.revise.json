@@ -1,0 +1,11 @@
+{
+  "_note": "Handwritten in the shape of an Ollama /api/chat reply for examples/resume-weak.md. Replace with a live recording when Ollama is running.",
+  "model": "qwen3.8:27b",
+  "created_at": "2026-10-20T21:00:00Z",
+  "message": {
+    "role": "assistant",
+    "content": "{\n  \"rewrites\": [\n    {\n      \"id\": \"r1\",\n      \"rewrite\": \"Web developer with 6 years of experience building client websites in WordPress and WooCommerce.\"\n    },\n    {\n      \"id\": \"r2\",\n      \"rewrite\": \"Built 45 websites for Bright Harbor Agency clients\"\n    },\n    {\n      \"id\": \"r9\",\n      \"rewrite\": \"Not an id that was sent\"\n    }\n  ]\n}"
+  },
+  "done": true,
+  "done_reason": "stop"
+}

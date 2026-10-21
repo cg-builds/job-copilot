@@ -14,6 +14,7 @@ The headline result: how closely the app's fit scores agree with CG's own judgme
 - **Auto-search:** pulls new postings from approved sources, removes duplicates and already-seen jobs, filters by keywords and dealbreakers, scores the rest, and shows them in a "New matches" inbox ranked by fit. Run by a button, plus an optional daily Windows scheduled task.
 - **Evaluation:** CG labels 20 postings with his own fit score (1 to 5) and apply or skip; a script measures agreement with the app.
 - **Write-up:** README with screenshots (using the fictional example profile) and `docs/writeup.md`.
+- **Resume editor (Milestone 8):** paste the resume or pick a .txt or .md file, get instant rule checks and a model review with a rewrite per weak line, answer the model's questions when a rewrite needs a fact, accept, edit or skip each suggestion, preview, and save with a backup. Rewrites may only use facts from the resume or CG's answers.
 
 ## Out of scope
 - Submitting applications, sending email, or contacting anyone automatically.
@@ -58,8 +59,9 @@ src/letter.mjs                cover letter draft + style checks
 src/fetch-posting.mjs         link to clean text (Greenhouse, Lever, generic)
 src/sources/*.mjs             greenhouse, lever, remotive, adzuna
 src/search.mjs                run sources, dedupe, filter, score, fill the inbox
-prompts/*.md                  extract, score, letter
-public/                       index.html, app.js, styles.css
+src/resume-review.mjs         resume rule checks, model review, revise with answers, fact guard
+prompts/*.md                  extract, score, letter, resume-review, resume-revise
+public/                       index.html, app.js, styles.css, resume.js
 eval/labels.example.json      label format (real labels go in data/labels.json)
 eval/run.mjs                  agreement report
 examples/                     fictional resume, preferences, postings
@@ -75,6 +77,11 @@ test/*.test.mjs               unit tests with recorded model replies, never live
 - A cover letter claim not found in the resume: flag it for CG to confirm or remove.
 - Very long postings: trim boilerplate (benefits, EEO statements) before sending to the model.
 - Source rate limits: remember the last fetch time per source in the database and refuse to fetch early.
+- A resume suggestion whose original line is not in the resume: drop it.
+- A resume rewrite that adds a number, tool, employer or skill not in the resume or CG's answers: flag it; it cannot be accepted until edited or confirmed.
+- A resume line still holding an unanswered `[number]` placeholder: refuse to save.
+- An empty or oversized resume input: say so in plain words.
+- Saving a resume while the app shows the example profile: ask before creating `data/resume.md`.
 
 ## Milestones
 1. **Skeleton and profile:** folders, `package.json` scripts (`start`, `test`, `lint`, `search`, `eval`), database schema, profile loading, the server serving a page that shows the profile, fictional example profile. Check passes.
@@ -84,6 +91,7 @@ test/*.test.mjs               unit tests with recorded model replies, never live
 5. **Auto-search:** the four sources, watchlist, rate limits, dedupe, keyword and dealbreaker filter, "New matches" inbox, `npm run search`, optional scheduled task script.
 6. **Evaluation:** CG labels 20 postings; `npm run eval` reports agreement (share within 1 point, apply or skip agreement, rank correlation); tune prompts once and report before and after.
 7. **Write-up:** README with screenshots from the example profile; `docs/writeup.md` with problem, method, results, one headline number, limits, next steps.
+8. **Resume editor:** a Resume tab where CG pastes the resume or picks a .txt or .md file (default: the saved resume). Instant rule checks (pronouns, bullets without an action verb or a result, passive phrases such as "responsible for", missing email or phone, lines that start with a date, dates out of order or in mixed formats, long bullets, repeated verbs, references or photo lines, em dashes) plus a model review that suggests a rewrite per weak line and asks CG a question when a rewrite needs a fact. CG accepts, edits or skips each suggestion; answers feed a second pass. Any rewrite that adds a number, tool, employer or skill not found in the resume or CG's answers is flagged and cannot be accepted until edited or confirmed. Optional: tailor to an analyzed job by asking about its missing requirements and keywords, never adding them silently. Preview the changes, then save: the old version is copied to `data/resume-history/` before `data/resume.md` is written. Contact lines are removed before anything is sent to Claude. Reviews live in memory only. Unit tests with recorded replies and the fictional weak resume in `examples/`. Built in 4 phases: engine; server and save; UI; tailoring and docs.
 
 ## Done means
 - `npm start` opens a working app at http://127.0.0.1:8090 with the example profile when `data/` is empty.

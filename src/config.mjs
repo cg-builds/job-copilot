@@ -22,10 +22,19 @@ export const TASKS = {
   extract: { provider: 'ollama', think: false },
   score: { provider: 'ollama', think: true },
   letter: { provider: 'ollama', think: true },
+  resumeReview: { provider: 'ollama', think: true },
+  resumeRevise: { provider: 'ollama', think: false },
 };
 
 // Cover letters: the style check flags anything longer than this many words.
 export const LETTER_MAX_WORDS = 350;
+
+// Resume editor: the largest input accepted, and the rule check limits for one bullet and the whole resume.
+export const RESUME = {
+  maxChars: 30000,
+  maxBulletWords: 30,
+  maxWords: 800,
+};
 
 // Auto-search sources (SPEC.md, "Job sources"). delayMs is the pause between two requests to the
 // same source; perDay and perMinute are checked against the fetch log in the database.

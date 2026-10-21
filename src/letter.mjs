@@ -36,7 +36,7 @@ export function countWords(text) {
 }
 
 // Numbers as written ("30+", "4.1", "1,200"), without thousands separators so "1,200" equals "1200".
-function numbersIn(text) {
+export function numbersIn(text) {
   return new Set((text.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,(?=\d{3}\b)/g, '')));
 }
 

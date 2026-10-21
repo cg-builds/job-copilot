@@ -429,6 +429,8 @@ function suggestionsCard() {
   const answersButton = el('button', { type: 'button', textContent: 'Rewrite with my answers' });
   const answersMessage = el('p', { className: 'message', role: 'status', hidden: true });
   answersButton.addEventListener('click', () => sendAnswers(answersButton, answersMessage));
+  const acceptAllButton = el('button', { type: 'button', className: 'secondary' });
+  acceptAllButton.addEventListener('click', acceptSafeOnes);
   const answersBar = el('div', { className: 'answers-bar' }, el('p', { className: 'small muted' }), el('div', { className: 'actions' }, answersButton), answersMessage);
 
   const list = el('ol', { className: 'suggestions' }, ...state.items.map((item) => (item.view ??= suggestionView(item)).node));
@@ -444,6 +446,7 @@ function suggestionsCard() {
     { className: 'card' },
     el('div', { className: 'card-head' }, el('h2', {}, 'Suggestions ', el('span', { className: 'count', textContent: String(state.items.length) }))),
     el('p', { className: 'measure', textContent: state.summary }),
+    el('div', { className: 'actions' }, acceptAllButton),
     answersBar,
     status,
     state.items.length ? list : el('p', { className: 'muted', textContent: 'The model found no lines worth changing. Check the rule checks for anything left.' }),
@@ -461,6 +464,9 @@ function suggestionsCard() {
         ? `${answered.length} of ${asked.length} questions answered. The model rewrites those lines using only your answers; skip any you cannot answer.`
         : 'All questions are answered.';
       answersButton.disabled = !answered.length || isActive(run);
+      const safe = safeOnes().length;
+      acceptAllButton.textContent = `Accept all safe ones (${safe})`;
+      acceptAllButton.parentNode.hidden = !safe;
       if (isActive(run)) status.replaceChildren(progressCard(run, 'Rewriting with your answers', 'Rewrite in progress', 'under a minute'));
       else if (run?.state === 'failed') status.replaceChildren(failedCard(run, 'The rewrite did not finish', (button) => sendAnswers(button, answersMessage)));
       else status.replaceChildren();
@@ -484,6 +490,26 @@ async function sendAnswers(button, message) {
     Object.assign(message, { textContent: err.message, className: 'message error', hidden: false });
     button.disabled = false;
   }
+}
+
+// The suggestions "Accept all safe ones" would take, in list order: rewrites (never removals) with
+// no flags and no placeholders that Accept would take now. Of two on one line, only the first.
+function safeOnes() {
+  const lines = new Set();
+  return state.items.filter((i) => {
+    const safe = i.decision === 'pending' && i.s.action === 'rewrite' && !i.flags.length && !placeholdersIn(i.text).length && blocker(i) === null && !lines.has(i.s.line);
+    if (safe) lines.add(i.s.line);
+    return safe;
+  });
+}
+
+// Accepts them one at a time, asking blocker() again for each so the one-change-per-line rule
+// still holds, then draws the list and the preview once. Each keeps its own Undo.
+function acceptSafeOnes() {
+  for (const item of safeOnes()) if (blocker(item) === null) item.decision = 'accepted';
+  state.saved = null;
+  page.listCard?.update();
+  renderSide();
 }
 
 // Why Accept is not available yet, or null when it is.
@@ -518,8 +544,8 @@ function suggestionView(item) {
     if (/[\r\n]/.test(line.value)) line.value = line.value.replace(/\s*[\r\n]+\s*/g, ' ');
     item.text = line.value;
     if (item.decision === 'accepted') item.decision = 'pending';
-    refresh(false);
     state.saved = null;
+    page.listCard?.update(); // the line may have become safe, or stopped being safe
     renderSide();
   });
   answer.addEventListener('input', () => {

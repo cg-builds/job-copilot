@@ -625,7 +625,7 @@ test('a search runs in the background and fills the inbox; matches can be kept o
     let inbox = (await send('GET', '/api/inbox')).body;
     assert.equal(inbox.canSearch, true);
     assert.equal(inbox.watchlist.companies.length, 2);
-    assert.deepEqual(inbox.sources.map((s) => [s.source, s.enabled]), [['greenhouse', true], ['lever', true], ['remotive', true], ['adzuna', false]]);
+    assert.deepEqual(inbox.sources.map((s) => [s.source, s.enabled]), [['greenhouse', true], ['lever', true], ['ashby', true], ['remotive', true], ['adzuna', false]]);
 
     assert.equal((await send('POST', '/api/search', { force: true })).status, 400);
     assert.equal((await send('POST', '/api/search', {}, { origin: 'http://evil.example' })).status, 403);

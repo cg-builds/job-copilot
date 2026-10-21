@@ -106,6 +106,23 @@ const MIGRATIONS = [
   -- so the page can say the claim flags may be stale. updated_at also changes on confirmations.
   ALTER TABLE letters ADD COLUMN edited_at TEXT;
   `,
+  `
+  -- Ashby job boards join the sources. SQLite cannot change a CHECK, so job_sources is rebuilt.
+  CREATE TABLE job_sources_new (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+    source TEXT NOT NULL
+      CHECK (source IN ('paste', 'link', 'greenhouse', 'lever', 'ashby', 'remotive', 'adzuna')),
+    external_id TEXT,
+    url TEXT,
+    found_at TEXT NOT NULL DEFAULT ${NOW},
+    UNIQUE (source, external_id)
+  );
+  INSERT INTO job_sources_new SELECT id, job_id, source, external_id, url, found_at FROM job_sources;
+  DROP TABLE job_sources;
+  ALTER TABLE job_sources_new RENAME TO job_sources;
+  CREATE INDEX job_sources_by_job ON job_sources (job_id);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -27,6 +27,7 @@ function sources() {
     fn.urls.push(url);
     if (url.includes('/boards/lumenfieldlabs/')) return { status: 200, headers: {}, body: fixture('sources/greenhouse-lumenfieldlabs.json') };
     if (url.includes('/postings/cedarquill')) return { status: 200, headers: {}, body: fixture('sources/lever-cedarquill.json') };
+    if (url.includes('/job-board/quarrystone')) return { status: 200, headers: {}, body: fixture('sources/ashby-quarrystone.json') };
     if (url.startsWith('https://remotive.com/')) return { status: 200, headers: {}, body: fixture('sources/remotive-search.json') };
     if (url.startsWith('https://api.adzuna.com/')) return { status: 200, headers: {}, body: fixture('sources/adzuna-search.json') };
     return { status: 404, headers: {}, body: '' };
@@ -89,6 +90,18 @@ test('hybrid or on-site postings are kept only inside the hybridNear area', () =
   assert.deepEqual(filterPosting(job(null, 'Hybrid role.'), prefs), { keep: true }, 'no location is left to the scorer');
   const noArea = { ...prefs, location: { ...prefs.location, hybridNear: null } };
   assert.deepEqual(filterPosting(job('Austin, TX', 'Hybrid role.'), noArea), { keep: true }, 'no rule without hybridNear');
+});
+
+test('Ashby boards are searched, and their on-site job outside the area is filtered', async () => {
+  const db = openDb(':memory:');
+  const watchlist = { companies: [{ name: 'Quarrystone Labs', source: 'ashby', board: 'quarrystone' }], searches: [] };
+  const { summary } = await search(db, { watchlist, score: false });
+  assert.deepEqual(summary.sources.map((s) => [s.source, s.status, s.found, s.added]), [['ashby', 'ok', 3, 2]]);
+  assert.deepEqual(summary.filtered, { dealbreaker: 0, location: 1, keywords: 0 });
+  assert.deepEqual(listInbox(db).map((j) => [j.title, j.company]).sort(), [
+    ['Applied AI Engineer', 'Quarrystone Labs'],
+    ['Solutions Architect, LLM Platform', 'Quarrystone Labs'],
+  ]);
 });
 
 test('a search fills the inbox: filters, merges duplicates, scores, and survives a missing board', async () => {
@@ -239,6 +252,7 @@ test('the watchlist is read from data/ and checked', () => {
     companies: [
       { name: 'Good', source: 'greenhouse', board: 'good' },
       { name: 'Good again', source: 'greenhouse', board: 'good' },
+      { name: 'On Ashby', source: 'ashby', board: 'onashby' },
       { source: 'workday', board: 'x' },
       { source: 'lever', board: '../etc/passwd' },
       'text',
@@ -246,10 +260,13 @@ test('the watchlist is read from data/ and checked', () => {
     searches: ['AI engineer', '', 'x'.repeat(61), 'AI engineer'],
     extra: true,
   });
-  assert.deepEqual(checked.companies, [{ name: 'Good', source: 'greenhouse', board: 'good' }]);
+  assert.deepEqual(checked.companies, [
+    { name: 'Good', source: 'greenhouse', board: 'good' },
+    { name: 'On Ashby', source: 'ashby', board: 'onashby' },
+  ]);
   assert.deepEqual(checked.searches, ['AI engineer']);
   assert.equal(checked.problems.length, 6);
   assert.match(checked.problems.join('\n'), /unknown field "extra"/);
-  assert.match(checked.problems.join('\n'), /source must be "greenhouse" or "lever"/);
+  assert.match(checked.problems.join('\n'), /source must be "greenhouse", "lever" or "ashby"/);
   assert.deepEqual(validateWatchlist([]).problems, ['must be a JSON object']);
 });

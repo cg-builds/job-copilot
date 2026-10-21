@@ -18,7 +18,7 @@ const STAGES = {
   extract: 'Step 1 of 2: reading the posting',
   score: 'Step 2 of 2: scoring your fit against the resume',
 };
-const SOURCE_NAMES = { paste: 'pasted text', link: 'a link', greenhouse: 'Greenhouse', lever: 'Lever', remotive: 'Remotive', adzuna: 'Adzuna' };
+const SOURCE_NAMES = { paste: 'pasted text', link: 'a link', greenhouse: 'Greenhouse', lever: 'Lever', ashby: 'Ashby', remotive: 'Remotive', adzuna: 'Adzuna' };
 const POLL_MS = 1000;
 const SLOW_SECONDS = 90;
 

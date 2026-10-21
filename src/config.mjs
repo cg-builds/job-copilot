@@ -41,6 +41,7 @@ export const RESUME = {
 export const SOURCES = {
   greenhouse: { name: 'Greenhouse', delayMs: 1500 },
   lever: { name: 'Lever', delayMs: 1500 },
+  ashby: { name: 'Ashby', delayMs: 1500 },
   remotive: { name: 'Remotive', delayMs: 31000, perDay: 4, perMinute: 2 },
   adzuna: { name: 'Adzuna', delayMs: 2000, perDay: 20, perMinute: 2, country: 'us' },
 };

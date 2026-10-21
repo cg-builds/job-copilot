@@ -12,7 +12,7 @@ const WIDE = '(min-width: 961px)';
 // The list's sort, filters and length. Kept across reloads (after Keep, Dismiss or a search), so
 // the list does not jump back to the top 25.
 const view = { sort: 'score', track: '', remote: '', company: '', shown: PAGE_SIZE };
-const SOURCE_NAMES = { greenhouse: 'Greenhouse', lever: 'Lever', remotive: 'Remotive', adzuna: 'Adzuna', paste: 'pasted text', link: 'a link' };
+const SOURCE_NAMES = { greenhouse: 'Greenhouse', lever: 'Lever', ashby: 'Ashby', remotive: 'Remotive', adzuna: 'Adzuna', paste: 'pasted text', link: 'a link' };
 const isActive = (run) => run?.state === 'queued' || run?.state === 'running';
 
 let token = 0;

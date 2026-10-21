@@ -1,7 +1,7 @@
 {
   "companies": [
     { "name": "Anthropic", "source": "greenhouse", "board": "anthropic" },
-    { "name": "Mistral AI", "source": "lever", "board": "mistral" }
+    { "name": "OpenAI", "source": "ashby", "board": "openai" }
   ],
   "searches": ["AI engineer", "WordPress"]
 }

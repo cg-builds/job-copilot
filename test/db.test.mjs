@@ -44,6 +44,35 @@ test('migrating again is a no-op', () => {
   assert.deepEqual(tableNames(db), TABLES);
 });
 
+test('a version 3 database keeps its job sources and then accepts Ashby', () => {
+  const db = openDb(':memory:');
+  db.exec(`
+    DROP TABLE job_sources;
+    CREATE TABLE job_sources (
+      id INTEGER PRIMARY KEY,
+      job_id INTEGER NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+      source TEXT NOT NULL CHECK (source IN ('paste', 'link', 'greenhouse', 'lever', 'remotive', 'adzuna')),
+      external_id TEXT,
+      url TEXT,
+      found_at TEXT NOT NULL DEFAULT 'then',
+      UNIQUE (source, external_id)
+    );
+    PRAGMA user_version = 3;
+  `);
+  const jobId = addJob(db);
+  db.prepare("INSERT INTO job_sources (job_id, source, external_id, url) VALUES (?, 'lever', 'lv-1', 'https://example.com/1')").run(jobId);
+  assert.throws(() => db.prepare("INSERT INTO job_sources (job_id, source) VALUES (?, 'ashby')").run(jobId), /CHECK/);
+
+  migrate(db);
+  assert.equal(schemaVersion(db), SCHEMA_VERSION);
+  assert.deepEqual(tableNames(db), TABLES);
+  const [kept] = db.prepare('SELECT job_id, source, external_id, url, found_at FROM job_sources').all();
+  assert.deepEqual({ ...kept }, { job_id: jobId, source: 'lever', external_id: 'lv-1', url: 'https://example.com/1', found_at: 'then' });
+  db.prepare("INSERT INTO job_sources (job_id, source, external_id) VALUES (?, 'ashby', 'ab-1')").run(jobId);
+  db.prepare('DELETE FROM jobs WHERE id = ?').run(jobId);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM job_sources').get().n, 0, 'deleting a job still removes its sources');
+});
+
 test('a database from a newer app version is refused', () => {
   const db = openDb(':memory:');
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);

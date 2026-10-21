@@ -26,10 +26,11 @@ The headline result: how closely the app's fit scores agree with CG's own judgme
 | --- | --- | --- |
 | Greenhouse boards | `GET https://boards-api.greenhouse.io/v1/boards/{company}/jobs?content=true`, no key | Only companies on CG's watchlist |
 | Lever boards | `GET https://api.lever.co/v0/postings/{company}?mode=json`, no key | Only watchlist companies; retry if HTML comes back instead of JSON |
+| Ashby boards | `GET https://api.ashbyhq.com/posting-api/job-board/{company}?includeCompensation=true`, no key | Only watchlist companies; listed jobs only |
 | Remotive | `GET https://remotive.com/api/remote-jobs?search=...`, no key | At most 4 fetches a day and never more than 2 a minute; show "via Remotive" with a link to the original posting |
 | Adzuna | Official API with a free developer key | Optional; only runs when a key is set; show "Jobs by Adzuna" |
 
-The watchlist (`data/watchlist.json`) starts with a handful of AI companies that use Greenhouse or Lever; CG edits it. Every source has a polite delay between requests and a clear User-Agent naming the app.
+The watchlist (`data/watchlist.json`) starts with a handful of AI companies that use Greenhouse, Lever or Ashby; CG edits it. Every source has a polite delay between requests and a clear User-Agent naming the app.
 
 ## Stack and constraints
 - Node.js 24, ES modules (`.mjs`). No npm dependencies unless one is truly unavoidable (ask first). Storage uses the built-in `node:sqlite`. Tests use `node:test`.
@@ -57,7 +58,7 @@ src/llm/index.mjs             picks the model per task from config
 src/analyze.mjs               extract + score + requirement evidence
 src/letter.mjs                cover letter draft + style checks
 src/fetch-posting.mjs         link to clean text (Greenhouse, Lever, generic)
-src/sources/*.mjs             greenhouse, lever, remotive, adzuna
+src/sources/*.mjs             greenhouse, lever, ashby, remotive, adzuna
 src/search.mjs                run sources, dedupe, filter, score, fill the inbox
 src/resume-review.mjs         resume rule checks, model review, revise with answers, fact guard
 prompts/*.md                  extract, score, letter, resume-review, resume-revise
@@ -92,6 +93,7 @@ test/*.test.mjs               unit tests with recorded model replies, never live
 6. **Evaluation:** CG labels 20 postings; `npm run eval` reports agreement (share within 1 point, apply or skip agreement, rank correlation); tune prompts once and report before and after.
 7. **Write-up:** README with screenshots from the example profile; `docs/writeup.md` with problem, method, results, one headline number, limits, next steps.
 8. **Resume editor:** a Resume tab where CG pastes the resume or picks a .txt or .md file (default: the saved resume). Instant rule checks (pronouns, bullets without an action verb or a result, passive phrases such as "responsible for", missing email or phone, lines that start with a date, dates out of order or in mixed formats, long bullets, repeated verbs, references or photo lines, em dashes) plus a model review that suggests a rewrite per weak line and asks CG a question when a rewrite needs a fact. CG accepts, edits or skips each suggestion; answers feed a second pass. Any rewrite that adds a number, tool, employer or skill not found in the resume or CG's answers is flagged and cannot be accepted until edited or confirmed. Optional: tailor to an analyzed job by asking about its missing requirements and keywords, never adding them silently. Preview the changes, then save: the old version is copied to `data/resume-history/` before `data/resume.md` is written. Contact lines are removed before anything is sent to Claude. Reviews live in memory only. Unit tests with recorded replies and the fictional weak resume in `examples/`. Built in 4 phases: engine; server and save; UI; tailoring and docs.
+9. **More sources:** Ashby job boards in the watchlist (most AI companies post there), with the workplace type (remote, hybrid, on-site) in each posting. Hybrid and on-site jobs count only inside the `hybridNear` area: auto-search filters them out elsewhere and the analysis caps their score. Unit tests with a fictional Ashby board.
 
 ## Done means
 - `npm start` opens a working app at http://127.0.0.1:8090 with the example profile when `data/` is empty.

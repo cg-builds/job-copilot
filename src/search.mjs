@@ -26,6 +26,7 @@ import { httpGet } from './fetch-posting.mjs';
 import { LlmError } from './llm/schema.mjs';
 import { DEFAULT_DATA_DIR, loadProfile } from './profile.mjs';
 import { adzunaKeys, adzunaSearch } from './sources/adzuna.mjs';
+import { ashbyBoard } from './sources/ashby.mjs';
 import { BOARD_NAME, greenhouseBoard } from './sources/greenhouse.mjs';
 import { leverBoard } from './sources/lever.mjs';
 import { remotiveSearch } from './sources/remotive.mjs';
@@ -35,6 +36,12 @@ export const SEARCH_NEEDS_PROFILE = 'Auto-search needs your own resume in data/r
 const MAX_COMPANIES = 50;
 const MAX_SEARCHES = 10;
 const MAX_TERM_CHARS = 60;
+const BOARD_SOURCES = ['greenhouse', 'lever', 'ashby'];
+const BOARD_FETCH = {
+  greenhouse: (c, get) => greenhouseBoard(c.board, { get }),
+  lever: (c, get) => leverBoard(c.board, { company: c.name, get }),
+  ashby: (c, get) => ashbyBoard(c.board, { company: c.name, get }),
+};
 
 // ---- Watchlist ----
 
@@ -80,8 +87,8 @@ export function validateWatchlist(raw) {
     const where = `companies[${i}]`;
     if (typeof c !== 'object' || c === null) {
       problems.push(`${where} must be an object with name, source and board`);
-    } else if (!['greenhouse', 'lever'].includes(c.source)) {
-      problems.push(`${where}: source must be "greenhouse" or "lever"`);
+    } else if (!BOARD_SOURCES.includes(c.source)) {
+      problems.push(`${where}: source must be "greenhouse", "lever" or "ashby"`);
     } else if (typeof c.board !== 'string' || !BOARD_NAME.test(c.board)) {
       problems.push(`${where}: board must be the name in the board's address, like "lumenfieldlabs"`);
     } else if (companies.length >= MAX_COMPANIES) {
@@ -176,7 +183,7 @@ export async function runSearch({
     ...watchlist.companies.map((c) => ({
       source: c.source,
       label: c.name,
-      fetch: () => (c.source === 'greenhouse' ? greenhouseBoard(c.board, { get }) : leverBoard(c.board, { company: c.name, get })),
+      fetch: () => BOARD_FETCH[c.source](c, get),
     })),
     ...watchlist.searches.map((term) => ({ source: 'remotive', label: `"${term}"`, fetch: () => remotiveSearch(term, { get }) })),
     ...(adzunaKeys(env) ? watchlist.searches.map((term) => ({ source: 'adzuna', label: `"${term}"`, fetch: () => adzunaSearch(term, { env, get }) })) : []),

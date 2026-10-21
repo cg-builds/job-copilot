@@ -19,7 +19,7 @@ All screenshots use the fictional example profile (Jordan Avery) and fictional c
 - **Draft a cover letter** in your voice from the resume, your preferences and the analysis. Before you see it, every claim is checked against the resume, numbers are checked against their source line, and em dashes and the 350 word limit are checked. Problems are flagged for you to confirm or fix, never silently removed. Edit, save, copy or download it as a `.txt`.
 - **Track** each application: saved, applied, interviewing, offer, rejected or withdrawn, with applied and follow-up dates and notes. Follow-ups due today are shown at the top.
 - **Improve your resume** in the Resume tab: paste it, use the saved one, or open a `.txt` or `.md` file. Rule checks based on the Harvard and Indeed resume guides show at once (pronouns, passive phrases, bullets without an action verb or a result, missing contact details, date problems and more); the local model then suggests a better version of each weak line. When a line needs a fact the resume does not give, it asks you instead of guessing, and a rewrite that brings in a number or name your resume and answers do not have is flagged. Pick an analyzed job to tailor the resume to it: the model asks whether you have the skills that job lists and your resume does not show, and adds nothing you have not confirmed. Accept, edit or skip each suggestion, preview the changes and save; the old version is kept in `data/resume-history/`.
-- **Auto-search** pulls new postings from your watchlist of Greenhouse and Lever boards, Remotive, and (optionally) Adzuna. It skips postings it has already seen, merges duplicates found on two boards, filters by your keywords and dealbreakers, and scores the rest into a "New matches" inbox ranked by fit.
+- **Auto-search** pulls new postings from your watchlist of Greenhouse, Lever and Ashby boards, Remotive, and (optionally) Adzuna. It skips postings it has already seen, merges duplicates found on two boards, filters by your keywords and dealbreakers, drops hybrid or on-site jobs outside your `hybridNear` area, and scores the rest into a "New matches" inbox ranked by fit.
 - **Evaluate** how closely the app's scores agree with your own judgment (`npm run eval`).
 
 ## Requirements
@@ -49,7 +49,7 @@ Everything personal lives in `data/`, which git ignores.
 
 1. Put your resume in `data/resume.md` (Markdown).
 2. Copy `examples/preferences.json` to `data/preferences.json` and edit it: tracks, remote or hybrid location, salary floor, dealbreakers and keywords.
-3. For auto-search, copy `examples/watchlist.starter.json` to `data/watchlist.json`. List the companies whose Greenhouse or Lever boards you want watched (the board name is the part of the board's address after the domain, for example `anthropic` in `job-boards.greenhouse.io/anthropic`) and the search terms for Remotive and Adzuna.
+3. For auto-search, copy `examples/watchlist.starter.json` to `data/watchlist.json`. List the companies whose Greenhouse, Lever or Ashby boards you want watched (the board name is the part of the board's address after the domain, for example `anthropic` in `job-boards.greenhouse.io/anthropic` or `openai` in `jobs.ashbyhq.com/openai`) and the search terms for Remotive and Adzuna.
 4. Start the app:
 
    ```bash

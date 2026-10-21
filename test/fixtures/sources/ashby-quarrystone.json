@@ -1,0 +1,53 @@
+{
+  "apiVersion": "1",
+  "jobs": [
+    {
+      "id": "7c0ffee0-0000-4000-8000-000000000001",
+      "title": "Applied AI Engineer",
+      "department": "Engineering",
+      "team": "Applied AI",
+      "employmentType": "FullTime",
+      "location": "New York City",
+      "secondaryLocations": [{ "location": "Albany, NY" }],
+      "isListed": true,
+      "isRemote": true,
+      "workplaceType": "Hybrid",
+      "jobUrl": "https://jobs.ashbyhq.com/quarrystone/7c0ffee0-0000-4000-8000-000000000001",
+      "descriptionPlain": "Quarrystone Labs (fictional company for testing)\n\nYou will build LLM features with RAG and evaluation, three days a week in our New York office.\n\nRequirements\n- 3+ years of Python\n- Experience with LLM applications",
+      "descriptionHtml": "<p>Quarrystone Labs (fictional company for testing)</p>",
+      "compensation": {
+        "compensationTierSummary": "$150K – $180K • Offers Equity",
+        "scrapeableCompensationSalarySummary": "$150K - $180K"
+      }
+    },
+    {
+      "id": "7c0ffee0-0000-4000-8000-000000000002",
+      "title": "Solutions Architect, LLM Platform",
+      "employmentType": "FullTime",
+      "location": "San Francisco",
+      "secondaryLocations": [],
+      "isListed": true,
+      "workplaceType": "Remote",
+      "jobUrl": "https://jobs.ashbyhq.com/quarrystone/7c0ffee0-0000-4000-8000-000000000002",
+      "descriptionHtml": "<p>Help customers ship LLM agents. Occasional on-site customer visits.</p><ul><li>Prompt engineering</li></ul>"
+    },
+    {
+      "id": "7c0ffee0-0000-4000-8000-000000000003",
+      "title": "Forward Deployed Engineer",
+      "employmentType": "FullTime",
+      "location": "Austin, TX",
+      "isListed": true,
+      "workplaceType": "OnSite",
+      "jobUrl": "https://jobs.ashbyhq.com/quarrystone/7c0ffee0-0000-4000-8000-000000000003",
+      "descriptionPlain": "Work on-site with customers deploying LLM systems."
+    },
+    {
+      "id": "7c0ffee0-0000-4000-8000-000000000004",
+      "title": "Unlisted Internal Role",
+      "location": "New York City",
+      "isListed": false,
+      "workplaceType": "Hybrid",
+      "descriptionPlain": "Not shown on the public board."
+    }
+  ]
+}

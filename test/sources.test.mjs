@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { FetchError } from '../src/fetch-posting.mjs';
 import { adzunaKeys, adzunaSearch } from '../src/sources/adzuna.mjs';
+import { ashbyBoard } from '../src/sources/ashby.mjs';
 import { greenhouseBoard } from '../src/sources/greenhouse.mjs';
 import { leverBoard } from '../src/sources/lever.mjs';
 import { remotiveSearch } from '../src/sources/remotive.mjs';
@@ -35,6 +36,42 @@ test('a Greenhouse board becomes postings with text, company and a link', async 
   assert.equal(first.url, 'https://job-boards.greenhouse.io/lumenfieldlabs/jobs/4001');
   assert.match(first.text, /take our LLM features from prototype to production/);
   assert.doesNotMatch(first.text, /<p>|&lt;/, 'HTML and entities are gone');
+});
+
+test('an Ashby board becomes listed postings with workplace, all locations and pay', async () => {
+  const get = pages({ status: 200, body: fixture('ashby-quarrystone.json') });
+  const postings = await ashbyBoard('quarrystone', { company: 'Quarrystone Labs', get });
+  assert.equal(get.calls[0].url, 'https://api.ashbyhq.com/posting-api/job-board/quarrystone?includeCompensation=true');
+  assert.equal(postings.length, 3, 'the unlisted job is skipped');
+  const [hybrid, remote, onsite] = postings;
+  assert.deepEqual(
+    { source: hybrid.source, externalId: hybrid.externalId, company: hybrid.company, title: hybrid.title, location: hybrid.location, url: hybrid.url },
+    {
+      source: 'ashby',
+      externalId: 'quarrystone/7c0ffee0-0000-4000-8000-000000000001',
+      company: 'Quarrystone Labs',
+      title: 'Applied AI Engineer',
+      location: 'New York City; Albany, NY',
+      url: 'https://jobs.ashbyhq.com/quarrystone/7c0ffee0-0000-4000-8000-000000000001',
+    },
+  );
+  assert.match(hybrid.text, /Workplace: Hybrid/);
+  assert.match(hybrid.text, /LLM features with RAG/);
+  assert.match(hybrid.text, /Salary: \$150K - \$180K/);
+  assert.equal(remote.location, 'San Francisco (remote)');
+  assert.match(remote.text, /Help customers ship LLM agents/);
+  assert.doesNotMatch(remote.text, /<p>|<li>/, 'HTML is turned into text when there is no plain version');
+  assert.equal(onsite.location, 'Austin, TX');
+  assert.match(onsite.text, /Workplace: On-site/);
+});
+
+test('Ashby errors and bad board names are explained', async () => {
+  await assert.rejects(ashbyBoard('nosuchboard', { get: pages({ status: 404, body: 'Not Found' }) }), { kind: 'not_found', message: /no job board called "nosuchboard"/ });
+  await assert.rejects(ashbyBoard('quarrystone', { get: pages({ status: 429, body: '' }) }), { kind: 'blocked' });
+  await assert.rejects(ashbyBoard('quarrystone', { get: pages({ status: 200, body: '<html>' }) }), { message: /something other than a job list/ });
+  const get = pages({ status: 200, body: '{}' });
+  await assert.rejects(ashbyBoard('../etc', { get }), { kind: 'invalid' });
+  assert.equal(get.calls.length, 0, 'a bad name is never requested');
 });
 
 test('unknown boards, bad names and errors are explained', async () => {

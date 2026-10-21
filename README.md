@@ -4,6 +4,17 @@ A private job-search assistant that runs on your own computer. It finds postings
 
 Nothing is ever sent, submitted or emailed for you. With the optional Claude model switched off, nothing leaves your computer except requests to the job boards.
 
+## At a glance
+
+- **Stack:** Node.js 24 built-ins only (`node:http`, `node:sqlite`, `node:test`), plain HTML, CSS and JavaScript with no build step, a local LLM through Ollama with JSON-schema structured output, optional Claude.
+- **Zero npm dependencies.** The JSON schema validator and the Word `.docx` reader are small modules written for this app.
+- **The model proposes, code verifies.** Every quote, claim and number the model produces is checked against the resume in ordinary code, and problems are flagged for the user, never hidden.
+- **Private and polite by design.** Listens on 127.0.0.1 only, with same-origin checks, a strict Content-Security-Policy and an SSRF guard. Job sources are limited to ones that allow automated access, with rate limits enforced from a request log in the database.
+- **195 unit tests** that run in under a second, using recorded model replies and fictional data. No test calls a live model or a job board.
+- **Measured, not claimed:** an evaluation script compares the app's fit scores with the author's own labels on real postings.
+
+Read more: [architecture and diagrams](docs/architecture.md), [design decisions](docs/decisions.md), [write-up with method and results](docs/writeup.md).
+
 All screenshots use the fictional example profile (Jordan Avery) and fictional companies.
 
 | | |
@@ -101,6 +112,21 @@ npm run eval -- --rescore --compare=data/eval-before.json
 ```
 
 ## How it is built
+
+```mermaid
+flowchart LR
+  page["Browser page<br/>public/"] -- "same-origin JSON" --> server["server.mjs<br/>127.0.0.1 only"]
+  server --> queue["Run queue"]
+  queue --> core["analyze, letter,<br/>resume review, search"]
+  core --> llm["runTask<br/>schema check, one retry"]
+  llm --> ollama["Ollama<br/>local model"]
+  llm -.-> claude["Claude<br/>optional"]
+  core --> checks["Checks in code<br/>against the resume"]
+  core --> db[("node:sqlite")]
+  core -. "rate limited" .-> boards["Greenhouse, Lever, Ashby,<br/>Remotive, Adzuna"]
+```
+
+More diagrams (request sequence, search pipeline, data model, trust boundaries) are in [docs/architecture.md](docs/architecture.md).
 
 - `server.mjs`: the local web app on `node:http`, with a same-origin check, JSON-only bodies with a size cap and a strict Content-Security-Policy. Model work runs in a background queue the page polls for progress.
 - `src/llm/`: Ollama with JSON-schema structured output (one retry that shows the model its mistakes, then the raw reply is shown) and an optional Claude client. Model names live in `src/config.mjs`; prompts live in `prompts/*.md`.

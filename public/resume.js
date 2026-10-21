@@ -1,8 +1,10 @@
 // The Resume tab: opening it reviews the saved resume straight away (or the box takes a pasted
-// resume or a .txt or .md file), shows the rule checks at once, then the model's suggestions. CG
+// resume, or a .docx, .txt or .md file that is reviewed as soon as it opens), shows the rule checks
+// at once, then the model's suggestions. CG
 // accepts, edits or skips each one, answers the questions, previews the changes and saves. Reviews
 // run in the background on the server and live in memory only; this view polls for progress. Text
 // is always added with textContent, never parsed as HTML.
+import { docxText } from './docx.js';
 import { $, el, getJson, sendJson } from './ui.js';
 
 // Matches RESUME.maxChars in src/config.mjs; the server's check is the one that counts.
@@ -114,13 +116,13 @@ async function reviewSaved(jobId = state.jobId, replacing = false) {
 function buildPage() {
   const text = el('textarea', { id: 'resume-text', className: 'resume-text', rows: 18, maxLength: MAX_CHARS, spellcheck: true, value: state.draft });
   const counter = el('p', { className: 'small muted' });
-  const file = el('input', { type: 'file', accept: '.txt,.md,.markdown,text/plain,text/markdown', hidden: true });
+  const file = el('input', { type: 'file', accept: '.docx,.txt,.md,.markdown,text/plain,text/markdown', hidden: true });
   const message = el('p', { className: 'message', role: 'status', hidden: true });
   const say = (t, kind = 'error') => Object.assign(message, { textContent: t, className: `message ${kind}`, hidden: false });
 
   const checkButton = el('button', { type: 'button', textContent: 'Check resume' });
   const savedButton = el('button', { type: 'button', className: 'secondary', textContent: 'Use my saved resume' });
-  const fileButton = el('button', { type: 'button', className: 'secondary', textContent: 'Open a .txt or .md file' });
+  const fileButton = el('button', { type: 'button', className: 'secondary', textContent: 'Open a .docx, .txt or .md file' });
   const editButton = el('button', { type: 'button', className: 'secondary', textContent: 'Edit or use another resume', hidden: true });
   fileButton.addEventListener('click', () => file.click());
 
@@ -191,22 +193,39 @@ function buildPage() {
     const chosen = file.files[0];
     file.value = '';
     if (!chosen) return;
-    if (/\.(docx?|pdf|rtf|odt|pages)$/i.test(chosen.name)) {
-      say('Word and PDF files cannot be read here. Save the resume as .txt from Word, or copy the text and paste it.');
+    if (/\.(doc|pdf|rtf|odt|pages)$/i.test(chosen.name)) {
+      say('Only .docx, .txt and .md files can be read here. Save the resume as .docx or .txt from Word, or copy the text and paste it.');
       return;
     }
-    if (chosen.size > MAX_CHARS * 4) {
+    const isDocx = /\.docx$/i.test(chosen.name);
+    // A .docx is a ZIP; docxText has its own limits on the file and the text inside it.
+    if (!isDocx && chosen.size > MAX_CHARS * 4) {
       say(`${chosen.name} is too large for a resume. The limit is ${MAX_CHARS.toLocaleString()} characters.`);
       return;
     }
-    const content = (await chosen.text()).replace(/^﻿/, '');
-    if (/[\u0000-\u0008\u000e-\u001f]/.test(content)) {
+    let content;
+    try {
+      content = isDocx ? await docxText(await chosen.arrayBuffer()) : (await chosen.text()).replace(/^﻿/, '');
+    } catch (err) {
+      say(`Could not open ${chosen.name}. ${err.message}`);
+      return;
+    }
+    if (!isDocx && /[\u0000-\u0008\u000e-\u001f]/.test(content)) {
       say(`${chosen.name} does not look like a text file. Save the resume as .txt, or paste the text.`);
+      return;
+    }
+    if (!content.trim()) {
+      say(`${chosen.name} has no text in it.`);
+      return;
+    }
+    if (content.length > MAX_CHARS) {
+      say(`${chosen.name} is too long for a resume: ${content.length.toLocaleString()} characters, and the limit is ${MAX_CHARS.toLocaleString()}.`);
       return;
     }
     setText(content);
     state.origin = `the file ${chosen.name}`;
-    say(`Opened ${chosen.name}.`, 'ok');
+    say(`Opened ${chosen.name}. Checking it now.`, 'ok');
+    startReview(checkButton, say);
   });
 
   checkButton.addEventListener('click', () => startReview(checkButton, say));
@@ -227,7 +246,7 @@ function buildPage() {
   const intro = el('p', {
     className: 'muted measure',
     textContent:
-      'Paste your resume or open a .txt or .md file. Rule checks show at once; the local model then suggests better lines and asks you when a line needs a fact. Nothing is saved until you press Save.',
+      'Paste your resume or open a .docx, .txt or .md file. Rule checks show at once; the local model then suggests better lines and asks you when a line needs a fact. Nothing is saved until you press Save.',
   });
   // While a review is shown, the box folds away to one line so the suggestions come first.
   const reviewedNote = el('p', { className: 'muted measure', hidden: true });

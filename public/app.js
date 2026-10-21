@@ -96,7 +96,7 @@ function showBanner(text, kind = 'info') {
 
 const VIEWS = ['jobs', 'inbox', 'add', 'job', 'resume', 'profile'];
 
-// #/jobs (default), #/inbox, #/add, #/job/12, #/resume, #/profile
+// #/jobs (default), #/inbox, #/add, #/job/12, #/resume, #/resume/12 (tailored to job 12), #/profile
 function route() {
   const [, name = 'jobs', id] = /^#\/(\w+)(?:\/(\d+))?/.exec(location.hash) ?? [];
   const view = VIEWS.includes(name) && (name !== 'job' || id) ? name : 'jobs';
@@ -108,7 +108,7 @@ function route() {
   else if (view === 'inbox') showInbox();
   else if (view === 'add') showAdd();
   else if (view === 'job') showJob(Number(id));
-  else if (view === 'resume') showResume();
+  else if (view === 'resume') showResume({ jobId: id });
   // The resume can be saved from the Resume tab, so the profile is read again each time it is shown.
   else if (view === 'profile') loadProfile();
   if (view !== 'profile') checkModel();

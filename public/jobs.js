@@ -496,6 +496,7 @@ function renderAnalysis(page, a) {
   );
   const again = analyzeButton(page, 'Analyze again');
   again.className = 'secondary';
+  const tailor = el('a', { href: `#/resume/${page.id}`, className: 'button secondary', textContent: 'Tailor my resume to this job' });
 
   box.replaceChildren(
     el(
@@ -507,7 +508,7 @@ function renderAnalysis(page, a) {
       el('h3', { textContent: 'Gaps' }),
       a.gaps.length ? el('ul', { className: 'gaps' }, ...a.gaps.map((g) => el('li', { textContent: g }))) : el('p', { className: 'muted', textContent: 'No gaps listed.' }),
       details,
-      el('div', { className: 'actions' }, again),
+      el('div', { className: 'actions' }, again, tailor),
     ),
   );
 }

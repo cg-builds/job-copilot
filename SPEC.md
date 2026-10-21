@@ -62,7 +62,7 @@ src/sources/*.mjs             greenhouse, lever, ashby, remotive, adzuna
 src/search.mjs                run sources, dedupe, filter, score, fill the inbox
 src/resume-review.mjs         resume rule checks, model review, revise with answers, fact guard
 prompts/*.md                  extract, score, letter, resume-review, resume-revise
-public/                       index.html, app.js, styles.css, resume.js
+public/                       index.html, app.js, styles.css, resume.js, docx.js (Word .docx to text)
 eval/labels.example.json      label format (real labels go in data/labels.json)
 eval/run.mjs                  agreement report
 examples/                     fictional resume, preferences, postings
@@ -94,6 +94,7 @@ test/*.test.mjs               unit tests with recorded model replies, never live
 7. **Write-up:** README with screenshots from the example profile; `docs/writeup.md` with problem, method, results, one headline number, limits, next steps.
 8. **Resume editor:** a Resume tab where CG pastes the resume or picks a .txt or .md file (default: the saved resume). Instant rule checks (pronouns, bullets without an action verb or a result, passive phrases such as "responsible for", missing email or phone, lines that start with a date, dates out of order or in mixed formats, long bullets, repeated verbs, references or photo lines, em dashes) plus a model review that suggests a rewrite per weak line and asks CG a question when a rewrite needs a fact. CG accepts, edits or skips each suggestion; answers feed a second pass. Any rewrite that adds a number, tool, employer or skill not found in the resume or CG's answers is flagged and cannot be accepted until edited or confirmed. Optional: tailor to an analyzed job by asking about its missing requirements and keywords, never adding them silently. Preview the changes, then save: the old version is copied to `data/resume-history/` before `data/resume.md` is written. Contact lines are removed before anything is sent to Claude. Reviews live in memory only. Unit tests with recorded replies and the fictional weak resume in `examples/`. Built in 4 phases: engine; server and save; UI; tailoring and docs.
 9. **More sources:** Ashby job boards in the watchlist (most AI companies post there), with the workplace type (remote, hybrid, on-site) in each posting. Hybrid and on-site jobs count only inside the `hybridNear` area: auto-search filters them out elsewhere and the analysis caps their score. Unit tests with a fictional Ashby board.
+10. **Resume editor extras:** a "Tailor my resume" link on each analyzed job that opens a review tailored to it; "Accept all safe ones" for suggestions with no flags, no open question and no conflicting line (removals stay one by one); download the previewed resume as .md or as plain .txt; open a Word .docx file in the browser with no dependency (text, headings and bullets only; .doc and PDF still ask for .txt or paste). Opening a file starts the review at once.
 
 ## Done means
 - `npm start` opens a working app at http://127.0.0.1:8090 with the example profile when `data/` is empty.

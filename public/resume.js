@@ -27,6 +27,8 @@ const RULE_NAMES = {
 const PLACEHOLDER = /\[[a-z][a-z0-9 ,/'.+#()-]{1,60}\](?!\()/gi;
 const BULLET = /^\s*(?:[-*+•▪◦●]|\d{1,2}[.)])\s+/;
 
+const SAVED_ORIGIN = 'your saved resume (data/resume.md)';
+
 const isActive = (run) => run?.state === 'queued' || run?.state === 'running';
 const placeholdersIn = (text) => [...new Set(text.match(PLACEHOLDER) ?? [])];
 
@@ -50,41 +52,60 @@ const state = {
   saved: null,
 };
 let token = 0;
-let following = false;
+let following = 0; // the token of the poll loop that is running, or 0
 let page = null;
 
 window.addEventListener('beforeunload', (event) => {
   if (state.items.some((i) => i.decision === 'accepted') && !state.saved) event.preventDefault();
 });
 
-export function showResume() {
+// jobId comes from #/resume/<id>, the "Tailor my resume to this job" link on an analyzed job.
+export function showResume({ jobId } = {}) {
   token++;
   if (!page) page = buildPage();
   $('resume-content').replaceChildren(page.node);
   page.loadPickers();
   render();
+  if (jobId && tailorTo(String(jobId))) return;
   if (isActive(state.reviewRun) || isActive(state.reviseRun)) follow();
   else if (state.reviewed === null && !state.draft.trim()) reviewSaved();
 }
 
+// Reviews the saved resume tailored to the job, unless that review is already on screen. Accepted
+// changes that are not saved are only replaced after CG says so. Returns false when nothing starts.
+function tailorTo(jobId) {
+  if (state.reviewed !== null && state.jobId === jobId && state.origin === SAVED_ORIGIN && !state.saved) return false;
+  const unsaved = state.reviewed !== null && state.items.some((i) => i.decision === 'accepted') && !state.saved;
+  if (unsaved && !confirm('Tailoring to this job replaces the review on screen and the changes you accepted, which are not saved yet. Continue?')) {
+    history.replaceState(null, '', '#/resume');
+    return false;
+  }
+  reviewSaved(jobId, true);
+  return true;
+}
+
 // Nothing reviewed and nothing typed yet: review data/resume.md at once, with no paste step. The
-// server answers a review it already has for the same text, so a reload shows it again.
-async function reviewSaved() {
-  page.say('Opening your saved resume.', '');
+// server answers a review it already has for the same text, so a reload shows it again. replacing:
+// CG asked for this review, so it takes the place of whatever is on screen.
+async function reviewSaved(jobId = state.jobId, replacing = false) {
+  page.say(replacing ? 'Tailoring your saved resume to the job.' : 'Opening your saved resume.', '');
   const body = { saved: true, provider: state.provider };
-  if (state.jobId) body.jobId = Number(state.jobId);
+  if (jobId) body.jobId = Number(jobId);
+  const mine = token;
   try {
     const { text, issues, run } = await sendJson('POST', '/api/resume/review', body);
-    if (state.reviewed !== null || state.draft.trim()) return; // CG started something else meanwhile
-    page.setText(text);
+    if (replacing ? mine !== token : state.reviewed !== null || state.draft.trim()) return; // CG started something else meanwhile
     clearReview();
-    Object.assign(state, { reviewed: text, origin: 'your saved resume (data/resume.md)', issues, reviewRun: run, reviewProvider: state.provider });
+    page.setText(text);
+    Object.assign(state, { jobId, reviewed: text, origin: SAVED_ORIGIN, issues, reviewRun: run, reviewProvider: state.provider });
     takeReview(run);
     page.hush();
     render();
     follow();
   } catch (err) {
-    page.say(err.body?.needsResume ? err.message : `Could not review the saved resume: ${err.message}`, err.body?.needsResume ? '' : 'error');
+    if (err.body?.needsResume) page.say(err.message, '');
+    else page.say(err.status === 409 ? err.message : `Could not review the saved resume: ${err.message}`);
+    if (isActive(state.reviewRun) || isActive(state.reviseRun)) follow(); // the review on screen goes on
   }
 }
 
@@ -159,7 +180,7 @@ function buildPage() {
     try {
       const profile = await getJson('/api/profile');
       setText(profile.resume);
-      state.origin = profile.source === 'example' ? 'the fictional example resume' : 'your saved resume (data/resume.md)';
+      state.origin = profile.source === 'example' ? 'the fictional example resume' : SAVED_ORIGIN;
       say(profile.source === 'example' ? 'Loaded the fictional example resume, because data/resume.md does not exist yet.' : 'Loaded your saved resume.', 'ok');
     } catch (err) {
       say(`Could not load the saved resume: ${err.message}`);
@@ -221,6 +242,7 @@ function buildPage() {
   function lock(locked) {
     if (!locked) textShown = false;
     text.readOnly = locked;
+    if (jobPick.value !== state.jobId) jobPick.value = state.jobId;
     jobPick.disabled = locked || jobPick.options.length < 2;
     modelPick.disabled = locked;
     intro.hidden = pickers.hidden = locked;
@@ -285,16 +307,13 @@ async function startReview(button, say) {
   }
 }
 
-// Follows the review and the rewrite with answers while either is queued or running.
+// Follows the review and the rewrite with answers while either is queued or running. A loop from
+// an earlier visit to the tab stops by itself, so a new visit always gets its own.
 function follow() {
-  if (following) return;
-  following = true;
-  const mine = token;
+  if (following === token) return;
+  const mine = (following = token);
   const tick = async () => {
-    if (mine !== token) {
-      following = false;
-      return;
-    }
+    if (mine !== token) return;
     let data;
     try {
       data = await getJson('/api/resume/review');
@@ -302,16 +321,13 @@ function follow() {
       setTimeout(tick, 5000);
       return;
     }
-    if (mine !== token) {
-      following = false;
-      return;
-    }
+    if (mine !== token) return;
     // Only runs this page started count; an older run from before a reload is ignored.
     if (data.review && state.reviewRun && data.review.queuedAt === state.reviewRun.queuedAt) takeReview(data.review);
     if (data.revise && state.reviseRun && data.revise.queuedAt === state.reviseRun.queuedAt) takeRevise(data.revise);
     render();
     if (isActive(state.reviewRun) || isActive(state.reviseRun)) setTimeout(tick, POLL_MS);
-    else following = false;
+    else following = 0;
   };
   setTimeout(tick, POLL_MS);
 }

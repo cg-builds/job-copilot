@@ -711,6 +711,38 @@ function applyAccepted() {
   return { text: rows.join('\n'), accepted, emptied };
 }
 
+// The previewed resume as plain text for "Download .txt": heading hashes and ** and * emphasis go,
+// a link becomes "text (url)" and every bullet becomes "- ". Numbered lines keep their numbers.
+function plainText(md) {
+  return md
+    .split('\n')
+    .map((line) => {
+      if (/^\s*(\*{3,}|_{3,}|-{3,})\s*$/.test(line)) return '---';
+      return line
+        .replace(/^(\s*)#{1,6}\s+/, '$1')
+        .replace(/^(\s*)[-*+•▪◦●]\s+/, '$1- ')
+        .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$1 ($2)')
+        .replace(/\*\*(.+?)\*\*/g, '$1')
+        .replace(/\*(.+?)\*/g, '$1');
+    })
+    .join('\n');
+}
+
+// Saves text as a file on this PC with the browser's own download; nothing is sent anywhere.
+function download(text, extension, say) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const now = new Date();
+  const name = `resume-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.${extension}`;
+  const type = extension === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8';
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = el('a', { href: url, download: name, hidden: true });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  say(state.saved ? `Downloaded ${name}.` : `Downloaded ${name}. It is not saved as your resume yet.`, 'ok');
+}
+
 function saveCard() {
   const { text, accepted, emptied } = applyAccepted();
   const pending = state.items.filter((i) => i.decision === 'pending').length;
@@ -718,6 +750,10 @@ function saveCard() {
   const say = (t, kind) => Object.assign(message, { textContent: t, className: `message ${kind}`, hidden: false });
   const save = el('button', { type: 'button', textContent: 'Save as my resume', disabled: !accepted.length });
   save.addEventListener('click', () => saveResume(text, save, say));
+  const md = el('button', { type: 'button', className: 'secondary', textContent: 'Download .md' });
+  const txt = el('button', { type: 'button', className: 'secondary', textContent: 'Download .txt' });
+  md.addEventListener('click', () => download(text, 'md', say));
+  txt.addEventListener('click', () => download(plainText(text), 'txt', say));
 
   const changes = accepted
     .sort((a, b) => a.s.line - b.s.line)
@@ -741,9 +777,9 @@ function saveCard() {
     }),
     changes.length ? el('details', { open: changes.length <= 6 }, el('summary', { textContent: `Changes (${changes.length})` }), el('ol', { className: 'changes' }, ...changes)) : null,
     emptied.length ? el('p', { className: 'small muted', textContent: `The ${emptied.join(', ')} heading${emptied.length > 1 ? 's are' : ' is'} removed too, because nothing is left under ${emptied.length > 1 ? 'them' : 'it'}.` }) : null,
-    el('div', { className: 'actions' }, save),
+    el('div', { className: 'actions' }, save, md, txt),
     message,
-    el('p', { className: 'small muted', textContent: 'Saving keeps a copy of the old resume in data/resume-history/. Nothing is sent anywhere.' }),
+    el('p', { className: 'small muted', textContent: 'Saving keeps a copy of the old resume in data/resume-history/. Downloads hold the preview as it is now, saved or not. Nothing is sent anywhere.' }),
   );
   if (state.saved) say(state.saved, 'ok');
   return node;

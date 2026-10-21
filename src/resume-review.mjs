@@ -11,7 +11,8 @@ import { RESUME, TASKS } from './config.mjs';
 import { countWords, numbersIn } from './letter.mjs';
 import { claudeAvailable, loadPrompt, runTask } from './llm/index.mjs';
 
-export const REVIEW_RULES = ['action_verb', 'result', 'passive', 'pronoun', 'clarity', 'length', 'grammar', 'format', 'skills', 'other'];
+// job_keyword marks a suggestion that asks about a requirement of the target job.
+export const REVIEW_RULES = ['action_verb', 'result', 'passive', 'pronoun', 'clarity', 'length', 'grammar', 'format', 'skills', 'job_keyword', 'other'];
 
 export const REVIEW_SCHEMA = {
   type: 'object',
@@ -60,6 +61,8 @@ export const REVISE_SCHEMA = {
 };
 
 export const MAX_ANSWER_CHARS = 500;
+// Answers that say the job seeker has not done it ("no", "never", "I haven't").
+const NEGATIVE_ANSWER = /^\s*(?:no|nope|never|not|none|n\/a|i have not|i haven'?t|i've never|i have never)\b/i;
 export const MAX_REVISE_ITEMS = 50;
 
 // ---- Reading the resume ----
@@ -241,8 +244,9 @@ export function redactContact(resume) {
 
 // ---- The fact guard ----
 
-// Placeholders the model leaves for CG to fill in, such as "[number]". Markdown links are not placeholders.
-const PLACEHOLDER = /\[[a-z][a-z /-]{1,30}\](?!\()/gi;
+// Placeholders the model leaves for CG to fill in, such as "[number]" or a longer
+// "[search or retrieval feature if applicable]". Markdown links are not placeholders.
+const PLACEHOLDER = /\[[a-z][a-z0-9 ,/'.+#()-]{1,60}\](?!\()/gi;
 
 export function placeholdersIn(text) {
   return [...new Set(text.match(PLACEHOLDER) ?? [])];
@@ -313,21 +317,39 @@ function providerFor(task, provider) {
   return provider ?? TASKS[task].provider;
 }
 
-function reviewRequest(sent, issues) {
+// What the review needs from an analyzed job: its title and company, and the requirements the
+// analysis found missing or only partly met. job is getJob(); analysis is latestAnalysis().
+export function jobTarget(job, analysis) {
+  const f = analysis?.fields ?? {};
+  return {
+    id: job.id,
+    title: f.title || job.title || 'not stated',
+    company: f.company || job.company || null,
+    gaps: (analysis?.requirements ?? []).filter((r) => r.status !== 'met').map(({ requirement, kind, status }) => ({ requirement, kind, status })),
+  };
+}
+
+function reviewRequest(sent, issues, target) {
   const hints = issues.map((i) => `- ${i.line ? `line ${i.line} ("${i.text}")` : 'whole resume'}: ${i.message}`);
-  return [
-    `Resume:\n<resume>\n${sent.trim()}\n</resume>`,
-    `Rule checks found by a program (hints only):\n${hints.join('\n') || '(none)'}`,
-  ].join('\n\n');
+  const parts = [`Resume:\n<resume>\n${sent.trim()}\n</resume>`, `Rule checks found by a program (hints only):\n${hints.join('\n') || '(none)'}`];
+  if (target) {
+    const gaps = target.gaps.map((g) => `- [${g.status}, ${g.kind === 'nice' ? 'nice to have' : 'required'}] ${g.requirement}`);
+    parts.push(
+      `Target job: ${target.title}${target.company ? ` at ${target.company}` : ''}\nRequirements the resume does not fully show yet (ask about them, never add them):\n${gaps.join('\n') || '(none: the resume already shows every requirement)'}`,
+    );
+  }
+  return parts.join('\n\n');
 }
 
 // ---- Model review ----
 
-// provider, fetch and apiKey are as in runTask. Returns { issues, summary, suggestions, dropped, notes, model,
-// redacted }. Each suggestion is { id, section, line, original, quote, problem, rule, action
-// ('rewrite' or 'remove'), rewrite, question, placeholders, flags }; dropped counts suggestions
-// whose line is not in the resume. A remove suggestion has an empty rewrite and no question.
-export async function reviewResume({ resume, provider, fetch, apiKey }) {
+// provider, fetch and apiKey are as in runTask; target, from jobTarget(), tailors the review to a
+// job. Returns { issues, summary, suggestions, dropped, notes, model, redacted, job }. Each
+// suggestion is { id, section, line, original, quote, problem, rule, action ('rewrite' or
+// 'remove'), rewrite, question, placeholders, flags }; dropped counts suggestions whose line is not
+// in the resume. A remove suggestion has an empty rewrite and no question. job is { id, title,
+// company } of the target, or null.
+export async function reviewResume({ resume, provider, fetch, apiKey, target }) {
   const problem = resumeProblem(resume);
   if (problem) throw new Error(problem);
   const text = resume.replace(/\r\n?/g, '\n');
@@ -337,7 +359,7 @@ export async function reviewResume({ resume, provider, fetch, apiKey }) {
 
   const reply = await runTask('resumeReview', {
     system: loadPrompt('resume-review'),
-    user: reviewRequest(sent, issues),
+    user: reviewRequest(sent, issues, target),
     schema: REVIEW_SCHEMA,
     provider,
     fetch,
@@ -375,7 +397,8 @@ export async function reviewResume({ resume, provider, fetch, apiKey }) {
       flags: factFlags(rewrite, [text]),
     });
   }
-  return { issues, summary: plain(reply.data.summary), suggestions, dropped, notes, model: reply.model, redacted };
+  const job = target ? { id: target.id, title: target.title, company: target.company } : null;
+  return { issues, summary: plain(reply.data.summary), suggestions, dropped, notes, model: reply.model, redacted, job };
 }
 
 // ---- Second pass with CG's answers ----
@@ -425,7 +448,9 @@ export async function reviseSuggestions({ resume, items, provider, fetch, apiKey
     }
     const [rewrite, hadDash] = noEmDash(byId.get(item.id));
     if (hadDash) notes.push(`${item.id}: the model used an em dash; replaced with a comma.`);
-    return { id: item.id, rewrite, placeholders: placeholdersIn(rewrite), flags: factFlags(rewrite, [text, item.answer]) };
+    // "No, I have not used Docker" names Docker but is no evidence for it, so a "no" answer is not a source.
+    const sources = NEGATIVE_ANSWER.test(item.answer) ? [text] : [text, item.answer];
+    return { id: item.id, rewrite, placeholders: placeholdersIn(rewrite), flags: factFlags(rewrite, sources) };
   });
   return { rewrites, notes, model: reply.model };
 }

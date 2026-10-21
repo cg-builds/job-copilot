@@ -7,6 +7,7 @@ import {
   checkResume,
   factFlags,
   isActionVerb,
+  jobTarget,
   parseResume,
   placeholdersIn,
   redactContact,
@@ -155,6 +156,10 @@ test('a rewrite may not bring in numbers or names the resume and answers do not 
 test('placeholders are found, but Markdown links are not placeholders', () => {
   assert.deepEqual(placeholdersIn('Built [number] sites, cut time by [percent] and [number] more'), ['[number]', '[percent]']);
   assert.deepEqual(placeholdersIn('See [my site](https://example.com)'), []);
+  // Long ones a live Qwen run wrote, which the first, 30-character pattern missed.
+  assert.deepEqual(placeholdersIn('Developed a plugin, including [search or retrieval feature if applicable]'), ['[search or retrieval feature if applicable]']);
+  assert.deepEqual(placeholdersIn('Maintained the store ([TypeScript or other stack detail])'), ['[TypeScript or other stack detail]']);
+  assert.deepEqual(factFlags('Optimized pages. [Model evaluation or structured testing experience]', [weak]), [], 'words inside a placeholder are not flagged');
 });
 
 // ---- Model review ----
@@ -208,6 +213,67 @@ test('a live recorded Qwen review maps every suggestion to a real line', async (
   }
 });
 
+// ---- Tailoring to a job ----
+
+const LUMENFIELD = { id: 3, title: null, company: null };
+const LUMENFIELD_ANALYSIS = {
+  fields: { title: 'AI Engineer', company: 'Lumenfield Labs' },
+  requirements: [
+    { requirement: 'Python', kind: 'required', status: 'missing', evidence: null, note: '' },
+    { requirement: 'WordPress', kind: 'required', status: 'met', evidence: 'WordPress', note: '' },
+    { requirement: 'Docker', kind: 'nice', status: 'partly', evidence: null, note: '' },
+  ],
+};
+
+// The handwritten review with one more suggestion, as a review tailored to that job would return it.
+function replayTailored() {
+  const fn = async (url, init) => {
+    fn.requests.push(JSON.parse(init.body));
+    const reply = recorded('resume-weak.review');
+    const data = JSON.parse(reply.message.content);
+    data.suggestions.push({
+      section: 'Skills',
+      original: 'HTML, CSS, JavaScript, PHP, WordPress, WooCommerce',
+      problem: 'The job asks for Docker, which the resume does not show.',
+      rule: 'job_keyword',
+      action: 'rewrite',
+      rewrite: 'HTML, CSS, JavaScript, PHP, WordPress, WooCommerce, [Docker experience]',
+      question: 'The job asks for Docker. Have you used it? If so, how?',
+    });
+    reply.message.content = JSON.stringify(data);
+    return new Response(JSON.stringify(reply), { status: 200 });
+  };
+  fn.requests = [];
+  return fn;
+}
+
+test('a job target keeps only the requirements the resume does not fully show', () => {
+  assert.deepEqual(jobTarget(LUMENFIELD, LUMENFIELD_ANALYSIS), {
+    id: 3,
+    title: 'AI Engineer',
+    company: 'Lumenfield Labs',
+    gaps: [
+      { requirement: 'Python', kind: 'required', status: 'missing' },
+      { requirement: 'Docker', kind: 'nice', status: 'partly' },
+    ],
+  });
+  assert.deepEqual(jobTarget({ id: 4, title: 'Developer', company: null }, { fields: {}, requirements: [] }), { id: 4, title: 'Developer', company: null, gaps: [] });
+});
+
+test('a tailored review sends the job and its gaps, and marks the question for that job', async () => {
+  const fetch = replayTailored();
+  const r = await reviewResume({ resume: weak, fetch, target: jobTarget(LUMENFIELD, LUMENFIELD_ANALYSIS) });
+  const sent = fetch.requests[0].messages[1].content;
+  assert.match(sent, /Target job: AI Engineer at Lumenfield Labs\nRequirements the resume does not fully show yet \(ask about them, never add them\):\n- \[missing, required\] Python\n- \[partly, nice to have\] Docker$/);
+  assert.deepEqual(r.job, { id: 3, title: 'AI Engineer', company: 'Lumenfield Labs' });
+  const tailored = r.suggestions.at(-1);
+  assert.deepEqual([tailored.rule, tailored.line, tailored.placeholders, tailored.flags], ['job_keyword', 33, ['[Docker experience]'], []]);
+
+  const general = replay('resume-weak.review');
+  assert.equal((await reviewResume({ resume: weak, fetch: general })).job, null);
+  assert.ok(!general.requests[0].messages[1].content.includes('Target job'));
+});
+
 test('with Claude, contact details are removed from what is sent', async () => {
   const fetch = claudeReplay('resume-weak.review');
   const r = await reviewResume({ resume: weak, provider: 'claude', fetch, apiKey: 'test-key-not-real' });
@@ -244,6 +310,19 @@ test('answers fill the placeholders, and a number that is not in the answer is f
   assert.equal(r.rewrites[2].rewrite, items[2].rewrite, 'a line the model left out keeps the draft');
   assert.deepEqual(r.rewrites[2].flags.map((f) => f.kind), ['missing']);
   assert.deepEqual(r.rewrites[2].placeholders, ['[percent]']);
+});
+
+test('a "no" answer is not evidence, so a rewrite that adds the skill anyway is flagged', async () => {
+  const items = [{ id: 'r1', original: 'HTML, CSS', rewrite: 'HTML, CSS, [Docker experience]', question: 'The job asks for Docker. Have you used it?', answer: 'No, I have not used Docker' }];
+  const fetch = async () => {
+    const reply = recorded('resume-weak.revise');
+    reply.message.content = JSON.stringify({ rewrites: [{ id: 'r1', rewrite: 'HTML, CSS, Docker' }] });
+    return new Response(JSON.stringify(reply), { status: 200 });
+  };
+  const no = await reviseSuggestions({ resume: weak, items, fetch });
+  assert.deepEqual(no.rewrites[0].flags.map((f) => f.value), ['Docker']);
+  const yes = await reviseSuggestions({ resume: weak, items: [{ ...items[0], answer: 'Yes, Docker for local WordPress sites' }], fetch });
+  assert.deepEqual(yes.rewrites[0].flags, []);
 });
 
 test('the revise pass checks each fact against that item\'s own answer only', async () => {

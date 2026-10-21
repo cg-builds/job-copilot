@@ -10,7 +10,7 @@ All screenshots use the fictional example profile (Jordan Avery) and fictional c
 | --- | --- |
 | ![New matches found by auto-search, ranked by fit](docs/screenshots/new-matches.png) | ![Job list with a follow-up due today](docs/screenshots/jobs.png) |
 | ![Fit analysis with resume evidence for each requirement](docs/screenshots/analysis.png) | ![Cover letter draft with a flagged claim](docs/screenshots/cover-letter.png) |
-| ![Profile page with the preferences and resume the app scores against](docs/screenshots/profile.png) | |
+| ![Profile page with the preferences and resume the app scores against](docs/screenshots/profile.png) | ![Resume editor tailoring the resume to an analyzed job, with questions for the job's missing skills](docs/screenshots/resume.png) |
 
 ## What it does
 
@@ -18,6 +18,7 @@ All screenshots use the fictional example profile (Jordan Avery) and fictional c
 - **Analyze** the posting with a local model: title, company, location, salary (only when the posting states it), a track (AI or WordPress/web), a fit score from 0 to 100, and every requirement marked met, partly met or missing with the resume line that supports it. Quotes that are not really in the resume are flagged.
 - **Draft a cover letter** in your voice from the resume, your preferences and the analysis. Before you see it, every claim is checked against the resume, numbers are checked against their source line, and em dashes and the 350 word limit are checked. Problems are flagged for you to confirm or fix, never silently removed. Edit, save, copy or download it as a `.txt`.
 - **Track** each application: saved, applied, interviewing, offer, rejected or withdrawn, with applied and follow-up dates and notes. Follow-ups due today are shown at the top.
+- **Improve your resume** in the Resume tab: paste it, use the saved one, or open a `.txt` or `.md` file. Rule checks based on the Harvard and Indeed resume guides show at once (pronouns, passive phrases, bullets without an action verb or a result, missing contact details, date problems and more); the local model then suggests a better version of each weak line. When a line needs a fact the resume does not give, it asks you instead of guessing, and a rewrite that brings in a number or name your resume and answers do not have is flagged. Pick an analyzed job to tailor the resume to it: the model asks whether you have the skills that job lists and your resume does not show, and adds nothing you have not confirmed. Accept, edit or skip each suggestion, preview the changes and save; the old version is kept in `data/resume-history/`.
 - **Auto-search** pulls new postings from your watchlist of Greenhouse and Lever boards, Remotive, and (optionally) Adzuna. It skips postings it has already seen, merges duplicates found on two boards, filters by your keywords and dealbreakers, and scores the rest into a "New matches" inbox ranked by fit.
 - **Evaluate** how closely the app's scores agree with your own judgment (`npm run eval`).
 

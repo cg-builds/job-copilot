@@ -1275,6 +1275,19 @@ ul.matches {
   line-height: 22px;
 }
 
+.pickers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0 var(--gap);
+  max-width: 880px;
+}
+
+/* Tailoring is about fit, so it borrows the fit hue. */
+.pill.for-job {
+  background: var(--fit-fair-bg);
+  color: var(--fit-fair-ink);
+}
+
 .resume-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 360px;

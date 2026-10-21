@@ -5,7 +5,7 @@ import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
-import { SCHEMA_VERSION, openDb } from '../src/db.mjs';
+import { SCHEMA_VERSION, addJob, openDb, saveAnalysis } from '../src/db.mjs';
 import { DEFAULT_EXAMPLES_DIR } from '../src/profile.mjs';
 
 let server;
@@ -668,20 +668,28 @@ test('a search runs in the background and fills the inbox; matches can be kept o
 
 const weakResume = readFileSync(new URL('../examples/resume-weak.md', import.meta.url), 'utf8');
 
-// The fake model for resume runs: the recorded resume-weak replies. While resumeModel.hold is a
-// promise, replies wait for it (to catch a run in progress).
-const resumeModel = { hold: null };
+// The fake model for resume runs: the recorded resume-weak replies, from Ollama or (in the Messages
+// API shape) from Claude. While resumeModel.hold is a promise, replies wait for it (to catch a run
+// in progress). Every request body is kept in resumeModel.requests.
+const resumeModel = { hold: null, requests: [] };
 async function resumeFetch(url, init) {
   if (resumeModel.hold) await resumeModel.hold;
-  const { properties } = JSON.parse(init.body).format;
-  return new Response(fixture(`ollama/resume-weak.${properties.rewrites ? 'revise' : 'review'}.json`));
+  const body = JSON.parse(init.body);
+  resumeModel.requests.push({ url, body });
+  if (url.startsWith('https://api.anthropic.com/')) {
+    const text = JSON.parse(fixture('ollama/resume-weak.review.json')).message.content;
+    return new Response(JSON.stringify({ id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-test', content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }));
+  }
+  return new Response(fixture(`ollama/resume-weak.${body.format.properties.rewrites ? 'revise' : 'review'}.json`));
 }
 
 // Runs fn against a separate app with its own empty data folder (so saving never changes the shared
-// one) and no Claude key.
-async function withResumeApp(fn) {
+// one) and, unless env says otherwise, no Claude key.
+async function withResumeApp(fn, { env = {} } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'job-copilot-resume-'));
-  const app = createApp({ db: openDb(':memory:'), profileOptions: { dataDir, examplesDir: DEFAULT_EXAMPLES_DIR }, llmFetch: resumeFetch, env: {}, today: () => TODAY });
+  const db = openDb(':memory:');
+  resumeModel.requests = [];
+  const app = createApp({ db, profileOptions: { dataDir, examplesDir: DEFAULT_EXAMPLES_DIR }, llmFetch: resumeFetch, env, today: () => TODAY });
   await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
   const at = app.address().port;
   const send = (method, path, body, headers = {}) =>
@@ -698,7 +706,7 @@ async function withResumeApp(fn) {
       req.end(body === undefined ? '' : JSON.stringify(body));
     });
   try {
-    await fn({ send, app, dataDir });
+    await fn({ send, app, dataDir, db });
   } finally {
     resumeModel.hold = null;
     await app.runner.idle();
@@ -709,7 +717,7 @@ async function withResumeApp(fn) {
 
 test('a resume review answers with the rule checks at once and finishes in the background', () =>
   withResumeApp(async ({ send, app }) => {
-    assert.deepEqual((await send('GET', '/api/resume/review')).body, { review: null, revise: null });
+    assert.deepEqual((await send('GET', '/api/resume/review')).body, { review: null, revise: null, claudeAvailable: false });
     const started = await send('POST', '/api/resume/review', { text: weakResume });
     assert.equal(started.status, 202);
     assert.equal(started.body.issues.length, 23);
@@ -740,7 +748,7 @@ test('resume review input is checked before anything runs', () =>
       assert.match(res.body.error, error);
     }
     assert.equal((await send('POST', '/api/resume/review', { text: weakResume }, { origin: 'http://evil.example' })).status, 403);
-    assert.deepEqual((await send('GET', '/api/resume/review')).body, { review: null, revise: null });
+    assert.deepEqual((await send('GET', '/api/resume/review')).body, { review: null, revise: null, claudeAvailable: false });
   }));
 
 test('a second resume review while one is running is refused, not joined', () =>
@@ -830,3 +838,66 @@ test('resume saves are checked like every other write', () =>
     assert.equal((await send('DELETE', '/api/resume')).status, 405);
     assert.deepEqual(readdirSync(dataDir), []);
   }));
+
+// A fictional job with an analysis: Python missing, WordPress met, Docker partly met.
+function analyzedJob(db) {
+  const id = addJob(db, { description: posting('ai-engineer-lumenfield'), source: 'paste' });
+  saveAnalysis(db, id, {
+    fields: { title: 'AI Engineer', company: 'Lumenfield Labs', location: null },
+    requirements: [
+      { requirement: 'Python', kind: 'required', status: 'missing', evidence: null, note: '' },
+      { requirement: 'WordPress', kind: 'required', status: 'met', evidence: 'WordPress', note: '' },
+      { requirement: 'Docker', kind: 'nice', status: 'partly', evidence: null, note: '' },
+    ],
+    checks: [],
+    trimmed: { removed: [], truncated: false },
+    models: { extract: 'ollama/qwen3.8:27b', score: 'ollama/qwen3.8:27b' },
+    track: 'ai',
+    fitScore: 58,
+    summary: 'Fictional summary.',
+    gaps: [],
+  });
+  return id;
+}
+
+test('a resume review can be tailored to an analyzed job, and only to one', () =>
+  withResumeApp(async ({ send, app, db }) => {
+    const jobId = analyzedJob(db);
+    const notAnalyzed = addJob(db, { description: posting('wordpress-developer-cedar-quill'), source: 'paste' });
+    const cases = [
+      [{ text: weakResume, jobId: 'x' }, 400, /jobId must be a job number/],
+      [{ text: weakResume, jobId: 1.5 }, 400, /jobId must be a job number/],
+      [{ text: weakResume, jobId: 424242 }, 404, /no job with that number/],
+      [{ text: weakResume, jobId: notAnalyzed }, 409, /not been analyzed yet/],
+    ];
+    for (const [body, status, error] of cases) {
+      const res = await send('POST', '/api/resume/review', body);
+      assert.equal(res.status, status, JSON.stringify(body.jobId));
+      assert.match(res.body.error, error);
+    }
+    assert.equal(resumeModel.requests.length, 0, 'nothing reached the model');
+
+    assert.equal((await send('POST', '/api/resume/review', { text: weakResume, jobId, provider: 'ollama' })).status, 202);
+    await app.runner.idle();
+    const { review } = (await send('GET', '/api/resume/review')).body;
+    assert.deepEqual(review.result.job, { id: jobId, title: 'AI Engineer', company: 'Lumenfield Labs' });
+    const sent = resumeModel.requests[0].body.messages.at(-1).content;
+    assert.match(sent, /Target job: AI Engineer at Lumenfield Labs\n.*\n- \[missing, required\] Python\n- \[partly, nice to have\] Docker$/);
+  }));
+
+test('with a Claude key the page is told it can offer Claude, and the review is sent without contact details', () =>
+  withResumeApp(
+    async ({ send, app }) => {
+      assert.equal((await send('GET', '/api/resume/review')).body.claudeAvailable, true);
+      assert.equal((await send('POST', '/api/resume/review', { text: weakResume, provider: 'claude' })).status, 202);
+      await app.runner.idle();
+      const { review } = (await send('GET', '/api/resume/review')).body;
+      assert.equal(review.state, 'done');
+      assert.equal(review.result.redacted, true);
+      assert.equal(review.result.model, 'claude/claude-test');
+      const [request] = resumeModel.requests;
+      assert.equal(request.url, 'https://api.anthropic.com/v1/messages');
+      assert.ok(!JSON.stringify(request.body).includes('Sam Rivera') && !JSON.stringify(request.body).includes('sam.rivera@example.com'));
+    },
+    { env: { ANTHROPIC_API_KEY: 'test-key-not-real' } },
+  ));

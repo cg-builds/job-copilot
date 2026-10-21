@@ -37,7 +37,7 @@ import { claudeAvailable } from './src/llm/index.mjs';
 import { checkOllama } from './src/llm/ollama.mjs';
 import { LlmError } from './src/llm/schema.mjs';
 import { DEFAULT_EXAMPLES_DIR, ResumeSaveError, loadProfile, saveResume } from './src/profile.mjs';
-import { checkResume, resumeProblem, reviewResume, reviseProblem, reviseSuggestions } from './src/resume-review.mjs';
+import { checkResume, jobTarget, resumeProblem, reviewResume, reviseProblem, reviseSuggestions } from './src/resume-review.mjs';
 
 export const HOST = '127.0.0.1';
 export const PORT = 8090;
@@ -434,18 +434,31 @@ function startResumeRun(ctx, kind, input) {
   return ctx.runner.start(kind, 0, input).run;
 }
 
+// claudeAvailable tells the page whether to offer Claude as the model.
 function resumeRuns(req, res, ctx) {
-  sendJson(res, 200, { review: ctx.runner.get('resumeReview', 0), revise: ctx.runner.get('resumeRevise', 0) });
+  sendJson(res, 200, { review: ctx.runner.get('resumeReview', 0), revise: ctx.runner.get('resumeRevise', 0), claudeAvailable: claudeAvailable(ctx.env) });
 }
 
-// { text, provider? }: the rule checks come back at once; the model review runs in the background.
+// The job a review is tailored to: it must exist and have an analysis to take the gaps from.
+function resumeTarget(ctx, jobId) {
+  if (jobId === undefined || jobId === null) return null;
+  if (!Number.isSafeInteger(jobId) || jobId < 1) throw new HttpError(400, 'jobId must be a job number.');
+  const job = jobOr404(ctx, jobId);
+  const analysis = latestAnalysis(ctx.db, job.id);
+  if (!analysis) throw new HttpError(409, 'This job has not been analyzed yet. Analyze it first; tailoring uses the requirements the analysis found missing.');
+  return jobTarget(job, analysis);
+}
+
+// { text, provider?, jobId? }: the rule checks come back at once; the model review runs in the
+// background, tailored to the job when jobId is given.
 function startResumeReview(req, res, ctx, body) {
-  onlyKeys(body, ['text', 'provider']);
+  onlyKeys(body, ['text', 'provider', 'jobId']);
   const problem = resumeProblem(body.text);
   if (problem) throw new HttpError(400, problem);
   const provider = resumeProvider(ctx, body.provider);
+  const target = resumeTarget(ctx, body.jobId);
   const issues = checkResume(body.text.replace(/\r\n?/g, '\n'));
-  const run = startResumeRun(ctx, 'resumeReview', { text: body.text, provider });
+  const run = startResumeRun(ctx, 'resumeReview', { text: body.text, provider, target });
   sendJson(res, 202, { issues, run });
 }
 
@@ -518,9 +531,9 @@ const TASK_RUNS = {
     const letter = await draftLetter({ profile: loadProfile(ctx.profileOptions), job, analysis, fetch: ctx.llmFetch });
     run.letterId = saveLetter(ctx.db, job.id, letter);
   },
-  async resumeReview(ctx, id, run, { text, provider }) {
+  async resumeReview(ctx, id, run, { text, provider, target }) {
     run.stage = 'review';
-    run.result = await reviewResume({ resume: text, provider, fetch: ctx.llmFetch, apiKey: ctx.env.ANTHROPIC_API_KEY });
+    run.result = await reviewResume({ resume: text, provider, target, fetch: ctx.llmFetch, apiKey: ctx.env.ANTHROPIC_API_KEY });
   },
   async resumeRevise(ctx, id, run, { text, items, provider }) {
     run.stage = 'revise';

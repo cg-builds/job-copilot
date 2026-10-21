@@ -19,10 +19,11 @@ const RULE_NAMES = {
   grammar: 'Grammar',
   format: 'Format',
   skills: 'Skills',
+  job_keyword: 'For this job',
   other: 'Other',
 };
 // The same placeholder rule as src/resume-review.mjs: "[number]" yes, a Markdown link no.
-const PLACEHOLDER = /\[[a-z][a-z /-]{1,30}\](?!\()/gi;
+const PLACEHOLDER = /\[[a-z][a-z0-9 ,/'.+#()-]{1,60}\](?!\()/gi;
 const BULLET = /^\s*(?:[-*+•▪◦●]|\d{1,2}[.)])\s+/;
 
 const isActive = (run) => run?.state === 'queued' || run?.state === 'running';
@@ -35,6 +36,9 @@ function seconds(fromIso) {
 // Kept while CG moves between tabs, so an unsaved review is not lost. A page reload starts fresh.
 const state = {
   draft: '',
+  jobId: '', // the analyzed job to tailor to, or '' for a general review
+  provider: 'ollama',
+  reviewProvider: 'ollama', // the model of the current review; answers go to the same one
   reviewed: null, // the text the current review is for; the box is locked while it is set
   issues: [],
   reviewRun: null,
@@ -55,6 +59,7 @@ export function showResume() {
   token++;
   if (!page) page = buildPage();
   $('resume-content').replaceChildren(page.node);
+  page.loadPickers();
   render();
   if (isActive(state.reviewRun) || isActive(state.reviseRun)) follow();
 }
@@ -73,6 +78,49 @@ function buildPage() {
   const fileButton = el('button', { type: 'button', className: 'secondary', textContent: 'Open a .txt or .md file' });
   const editButton = el('button', { type: 'button', className: 'secondary', textContent: 'Edit the text', hidden: true });
   fileButton.addEventListener('click', () => file.click());
+
+  // Tailoring and the model choice. Claude is offered only when the server has its key.
+  const jobPick = el('select', { id: 'resume-job' }, el('option', { value: '', textContent: 'No job: a general review' }));
+  const modelPick = el(
+    'select',
+    { id: 'resume-model' },
+    el('option', { value: 'ollama', textContent: 'Local Qwen (nothing leaves this PC)' }),
+    el('option', { value: 'claude', textContent: 'Claude (name and contact details removed first)' }),
+  );
+  const modelField = el('div', { hidden: true }, el('label', { htmlFor: modelPick.id, textContent: 'Model' }), modelPick);
+  const jobHint = el('p', { className: 'hint' });
+  jobPick.addEventListener('change', () => (state.jobId = jobPick.value));
+  modelPick.addEventListener('change', () => (state.provider = modelPick.value));
+  const pickers = el(
+    'div',
+    { className: 'pickers' },
+    el('div', {}, el('label', { htmlFor: jobPick.id, textContent: 'Tailor to a job (optional)' }), jobPick, jobHint),
+    modelField,
+  );
+
+  async function loadPickers() {
+    try {
+      const [{ jobs }, { claudeAvailable }] = await Promise.all([getJson('/api/jobs'), getJson('/api/resume/review')]);
+      const analyzed = jobs.filter((j) => j.fitScore !== null && j.fitScore !== undefined);
+      jobPick.replaceChildren(
+        jobPick.options[0],
+        ...analyzed.map((j) => el('option', { value: String(j.id), textContent: `${j.title || j.preview || `Job #${j.id}`}${j.company ? `, ${j.company}` : ''} (fit ${j.fitScore})` })),
+      );
+      if (!analyzed.some((j) => String(j.id) === state.jobId)) state.jobId = '';
+      jobPick.value = state.jobId;
+      jobHint.textContent = analyzed.length
+        ? 'The review then also asks about the requirements that job lists and your resume does not show yet.'
+        : 'Analyze a job first to tailor the resume to it.';
+      // The list arrives after the page is drawn; a review in progress keeps both pickers locked.
+      jobPick.disabled = !analyzed.length || state.reviewed !== null;
+      modelField.hidden = !claudeAvailable;
+      if (!claudeAvailable) state.provider = 'ollama';
+      modelPick.value = state.provider;
+      modelPick.disabled = state.reviewed !== null;
+    } catch {
+      jobHint.textContent = 'Could not load the job list.';
+    }
+  }
 
   const renderCounter = () => {
     counter.textContent = `${text.value.length.toLocaleString()} of ${MAX_CHARS.toLocaleString()} characters`;
@@ -144,6 +192,7 @@ function buildPage() {
       el('label', { htmlFor: text.id, textContent: 'Resume text' }),
       text,
       counter,
+      pickers,
       el('div', { className: 'actions' }, checkButton, savedButton, fileButton, file, editButton),
       message,
     ),
@@ -153,8 +202,11 @@ function buildPage() {
   return {
     node,
     results,
+    loadPickers,
     lock(locked) {
       text.readOnly = locked;
+      jobPick.disabled = locked || jobPick.options.length < 2;
+      modelPick.disabled = locked;
       checkButton.hidden = locked;
       savedButton.hidden = locked;
       fileButton.hidden = locked;
@@ -179,10 +231,12 @@ async function startReview(button, say) {
     return;
   }
   button.disabled = true;
+  const body = { text, provider: state.provider };
+  if (state.jobId) body.jobId = Number(state.jobId);
   try {
-    const { issues, run } = await sendJson('POST', '/api/resume/review', { text });
+    const { issues, run } = await sendJson('POST', '/api/resume/review', body);
     clearReview();
-    Object.assign(state, { reviewed: text, issues, reviewRun: run });
+    Object.assign(state, { reviewed: text, issues, reviewRun: run, reviewProvider: state.provider });
     page.hush();
     render();
     follow();
@@ -323,7 +377,8 @@ function suggestionsCard() {
 
   const list = el('ol', { className: 'suggestions' }, ...state.items.map((item) => (item.view ??= suggestionView(item)).node));
   const notes = [
-    r.dropped ? `${r.dropped} suggestion${r.dropped > 1 ? 's were' : ' was'} left out because the quoted line is not in your resume.` : null,
+    r.job ? `Tailored to ${r.job.title}${r.job.company ? ` at ${r.job.company}` : ''}: suggestions marked "For this job" ask about requirements your resume does not show yet.` : null,
+    r.dropped ?`${r.dropped} suggestion${r.dropped > 1 ? 's were' : ' was'} left out because the quoted line is not in your resume.` : null,
     ...r.notes,
     `Reviewed by ${r.model}${r.redacted ? '; your name and contact details were removed before sending' : ''}.`,
   ].filter(Boolean);
@@ -365,7 +420,7 @@ async function sendAnswers(button, message) {
   if (!items.length) return;
   button.disabled = true;
   try {
-    ({ run: state.reviseRun } = await sendJson('POST', '/api/resume/revise', { text: state.reviewed, items }));
+    ({ run: state.reviseRun } = await sendJson('POST', '/api/resume/revise', { text: state.reviewed, items, provider: state.reviewProvider }));
     message.hidden = true;
     render();
     follow();
@@ -482,7 +537,7 @@ function suggestionView(item) {
     el(
       'div',
       { className: 'suggestion-head' },
-      el('span', { className: 'pill', textContent: RULE_NAMES[s.rule] ?? s.rule }),
+      el('span', { className: `pill ${s.rule === 'job_keyword' ? 'for-job' : ''}`, textContent: RULE_NAMES[s.rule] ?? s.rule }),
       el('span', { className: 'small muted', textContent: `Line ${s.line}${s.section ? ` · ${s.section}` : ''}` }),
       statusPill,
     ),
@@ -531,6 +586,16 @@ function checksCard() {
   );
 }
 
+// The model reads lines without Markdown, so "**Front end:** HTML" comes back as "Front end: HTML".
+// When the new line starts with the old line's bold label, the label keeps its bold.
+function keepLabel(oldContent, text) {
+  const bold = /^\*\*([^*]+?)\*\*\s*/.exec(oldContent);
+  if (!bold) return text;
+  const label = bold[1].replace(/:$/, '');
+  const plainLabel = new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:\\s*`, 'i');
+  return plainLabel.test(text) ? bold[0] + text.replace(plainLabel, bold[1].endsWith(':') ? '' : ': ') : text;
+}
+
 // The reviewed text with the accepted lines changed or removed. Line numbers come from that same
 // text, so each change lands where the review found it. Bullet markers and indents are kept. A
 // section heading left with nothing under it (the References line removed, say) goes too.
@@ -542,7 +607,7 @@ function applyAccepted() {
     const raw = rows[item.s.line - 1];
     if (raw === undefined || raw === null) continue;
     const prefix = (BULLET.exec(raw) ?? /^\s*#{1,6}\s+/.exec(raw) ?? /^\s*/.exec(raw))[0];
-    rows[item.s.line - 1] = item.s.action === 'remove' ? null : prefix + item.text.trim();
+    rows[item.s.line - 1] = item.s.action === 'remove' ? null : prefix + keepLabel(raw.slice(prefix.length), item.text.trim());
   }
 
   const emptied = [];

@@ -1,7 +1,9 @@
 // Loads CG's resume and preferences from data/, or the fictional example profile when data/ has no resume.
-import { readFileSync } from 'node:fs';
+// Also saves an edited resume, keeping a copy of the old one.
+import { constants, copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { placeholdersIn, resumeProblem } from './resume-review.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 export const DEFAULT_DATA_DIR = join(root, 'data');
@@ -61,6 +63,58 @@ export function loadProfile({ dataDir = DEFAULT_DATA_DIR, examplesDir = DEFAULT_
   }
 
   return { source, resume, preferences, preferencesFound: prefsText !== null, problems };
+}
+
+// A resume that cannot be saved as it is; the message is in plain words for the page.
+export class ResumeSaveError extends Error {}
+
+export const RESUME_HISTORY_DIR = 'resume-history';
+
+function stamp(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
+// Copies resume.md to resume-history/resume-YYYYMMDD-HHMMSS.md (then -2, -3 when the name is taken)
+// and returns that path relative to the data folder.
+function backUpResume(dataDir, now) {
+  const dir = join(dataDir, RESUME_HISTORY_DIR);
+  mkdirSync(dir, { recursive: true });
+  for (let n = 1; ; n++) {
+    const name = `resume-${stamp(now)}${n > 1 ? `-${n}` : ''}.md`;
+    try {
+      copyFileSync(join(dataDir, 'resume.md'), join(dir, name), constants.COPYFILE_EXCL);
+      return `${RESUME_HISTORY_DIR}/${name}`;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+    }
+  }
+}
+
+// Writes text to dataDir/resume.md. A non-empty old resume is copied to resume-history/ first, and
+// the new text goes to a temp file that is renamed over resume.md, so a crash never leaves half a
+// file. Throws ResumeSaveError for text that cannot be saved. Returns { backup } (null when there
+// was nothing to keep).
+export function saveResume(text, { dataDir = DEFAULT_DATA_DIR, now = new Date() } = {}) {
+  const problem = resumeProblem(text);
+  if (problem) throw new ResumeSaveError(problem);
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const open = lines.flatMap((line, i) => (placeholdersIn(line).length ? [i + 1] : []));
+  if (open.length) {
+    throw new ResumeSaveError(`Line${open.length > 1 ? 's' : ''} ${open.join(', ')} still ${open.length > 1 ? 'have' : 'has'} a placeholder such as [number]. Fill ${open.length > 1 ? 'them' : 'it'} in or remove ${open.length > 1 ? 'them' : 'it'} first.`);
+  }
+
+  mkdirSync(dataDir, { recursive: true });
+  const old = readText(join(dataDir, 'resume.md'));
+  const backup = old !== null && old.trim() ? backUpResume(dataDir, now) : null;
+  const temp = join(dataDir, `.resume-${process.pid}-${Date.now()}.tmp`);
+  try {
+    writeFileSync(temp, `${lines.join('\n').trimEnd()}\n`, { flag: 'wx' });
+    renameSync(temp, join(dataDir, 'resume.md'));
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  return { backup };
 }
 
 // Returns clean preferences plus a list of problems. Bad values are reported and replaced

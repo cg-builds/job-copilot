@@ -1,9 +1,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_EXAMPLES_DIR, emptyPreferences, loadProfile, validatePreferences } from '../src/profile.mjs';
+import { DEFAULT_EXAMPLES_DIR, ResumeSaveError, emptyPreferences, loadProfile, saveResume, validatePreferences } from '../src/profile.mjs';
 
 let tmp;
 let n = 0;
@@ -114,4 +114,45 @@ test('preferences that are not an object are refused', () => {
     assert.deepEqual(preferences, emptyPreferences());
     assert.deepEqual(problems, ['must be a JSON object']);
   }
+});
+
+// ---- Saving an edited resume (Milestone 8) ----
+
+const AT = new Date(2026, 9, 20, 9, 30, 5);
+
+test('the first save writes resume.md with nothing to back up', () => {
+  const dir = dataDir();
+  assert.deepEqual(saveResume('# Sam Rivera\r\n\r\n- Built 40 sites\r\n\r\n\r\n', { dataDir: dir, now: AT }), { backup: null });
+  assert.equal(readFileSync(join(dir, 'resume.md'), 'utf8'), '# Sam Rivera\n\n- Built 40 sites\n');
+  assert.deepEqual(readdirSync(dir), ['resume.md'], 'no history folder and no temp file left behind');
+  assert.equal(load(dir).source, 'data');
+});
+
+test('a save copies the old resume to resume-history first, with -2 when the name is taken', () => {
+  const dir = dataDir({ 'resume.md': '# Old one\n' });
+  assert.deepEqual(saveResume('# New one', { dataDir: dir, now: AT }), { backup: 'resume-history/resume-20261020-093005.md' });
+  assert.deepEqual(saveResume('# Newer one', { dataDir: dir, now: AT }), { backup: 'resume-history/resume-20261020-093005-2.md' });
+  const history = join(dir, 'resume-history');
+  assert.equal(readFileSync(join(history, 'resume-20261020-093005.md'), 'utf8'), '# Old one\n');
+  assert.equal(readFileSync(join(history, 'resume-20261020-093005-2.md'), 'utf8'), '# New one\n');
+  assert.equal(readFileSync(join(dir, 'resume.md'), 'utf8'), '# Newer one\n');
+  assert.deepEqual(readdirSync(dir).sort(), ['resume-history', 'resume.md']);
+});
+
+test('an empty old resume is not backed up', () => {
+  const dir = dataDir({ 'resume.md': '  \n' });
+  assert.deepEqual(saveResume('# New', { dataDir: dir, now: AT }), { backup: null });
+  assert.ok(!existsSync(join(dir, 'resume-history')));
+});
+
+test('a resume with placeholders or bad text is refused and nothing changes', () => {
+  const dir = dataDir({ 'resume.md': '# Old\n' });
+  const refuse = (text, message) => assert.throws(() => saveResume(text, { dataDir: dir, now: AT }), (err) => err instanceof ResumeSaveError && message.test(err.message));
+  refuse('# Sam\n\n- Built [number] sites\n- Cut load time by [percent]', /^Lines 3, 4 still have a placeholder such as \[number\]/);
+  refuse('# Sam\n- Built [number] sites', /^Line 2 still has a placeholder/);
+  refuse('   ', /empty/);
+  refuse(42, /must be text/);
+  assert.equal(readFileSync(join(dir, 'resume.md'), 'utf8'), '# Old\n');
+  assert.deepEqual(readdirSync(dir), ['resume.md']);
+  assert.doesNotThrow(() => saveResume('# Sam\n\nSee [my site](https://example.com)', { dataDir: dir, now: AT }), 'a Markdown link is not a placeholder');
 });

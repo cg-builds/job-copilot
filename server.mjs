@@ -33,9 +33,11 @@ import { MAX_LETTER_CHARS, draftLetter, recheckFlags } from './src/letter.mjs';
 import { SEARCH_NEEDS_PROFILE, loadWatchlist, runSearch, summaryLines } from './src/search.mjs';
 import { adzunaKeys } from './src/sources/adzuna.mjs';
 import { FetchError, MAX_POSTING_TEXT, describeLink, fetchPosting, httpGet } from './src/fetch-posting.mjs';
+import { claudeAvailable } from './src/llm/index.mjs';
 import { checkOllama } from './src/llm/ollama.mjs';
 import { LlmError } from './src/llm/schema.mjs';
-import { DEFAULT_EXAMPLES_DIR, loadProfile } from './src/profile.mjs';
+import { DEFAULT_EXAMPLES_DIR, ResumeSaveError, loadProfile, saveResume } from './src/profile.mjs';
+import { checkResume, resumeProblem, reviewResume, reviseProblem, reviseSuggestions } from './src/resume-review.mjs';
 
 export const HOST = '127.0.0.1';
 export const PORT = 8090;
@@ -124,6 +126,9 @@ const ROUTES = [
   [/^\/api\/inbox$/, { GET: inbox }],
   [/^\/api\/search$/, { POST: startSearch }],
   [/^\/api\/jobs\/(\d{1,12})\/inbox$/, { PATCH: updateInbox }],
+  [/^\/api\/resume$/, { PUT: saveResumeEdits }],
+  [/^\/api\/resume\/review$/, { GET: resumeRuns, POST: startResumeReview }],
+  [/^\/api\/resume\/revise$/, { POST: startResumeRevise }],
 ];
 
 async function handle(req, res, ctx) {
@@ -410,6 +415,71 @@ function updateInbox(req, res, ctx, id, body) {
   sendJson(res, 200, { job: getJob(ctx.db, job.id) });
 }
 
+// ---- Resume editor (Milestone 8). Reviews live in memory only: the saved resume is the result. ----
+
+// provider is optional; Claude only when its key is set.
+function resumeProvider(ctx, provider) {
+  if (provider === undefined || provider === 'ollama') return provider;
+  if (provider !== 'claude') throw new HttpError(400, 'provider must be ollama or claude.');
+  if (!claudeAvailable(ctx.env)) throw new HttpError(400, 'Claude is off because ANTHROPIC_API_KEY is not set.');
+  return provider;
+}
+
+// A queued or running review holds other text, so a second one is refused instead of joined.
+function startResumeRun(ctx, kind, input) {
+  if (isActive(ctx.runner.get(kind, 0))) {
+    const what = kind === 'resumeReview' ? 'A resume review' : 'A rewrite with your answers';
+    throw new HttpError(409, `${what} is still running. Wait for it to finish, then try again.`);
+  }
+  return ctx.runner.start(kind, 0, input).run;
+}
+
+function resumeRuns(req, res, ctx) {
+  sendJson(res, 200, { review: ctx.runner.get('resumeReview', 0), revise: ctx.runner.get('resumeRevise', 0) });
+}
+
+// { text, provider? }: the rule checks come back at once; the model review runs in the background.
+function startResumeReview(req, res, ctx, body) {
+  onlyKeys(body, ['text', 'provider']);
+  const problem = resumeProblem(body.text);
+  if (problem) throw new HttpError(400, problem);
+  const provider = resumeProvider(ctx, body.provider);
+  const issues = checkResume(body.text.replace(/\r\n?/g, '\n'));
+  const run = startResumeRun(ctx, 'resumeReview', { text: body.text, provider });
+  sendJson(res, 202, { issues, run });
+}
+
+// { text, items, provider? }: items are the suggestions CG answered (see reviseProblem).
+function startResumeRevise(req, res, ctx, body) {
+  onlyKeys(body, ['text', 'items', 'provider']);
+  const problem = resumeProblem(body.text) ?? reviseProblem(body.items);
+  if (problem) throw new HttpError(400, problem);
+  const provider = resumeProvider(ctx, body.provider);
+  const run = startResumeRun(ctx, 'resumeRevise', { text: body.text, items: body.items, provider });
+  sendJson(res, 202, { run });
+}
+
+const STALE_SCORES = 'Fit scores for jobs you already analyzed were made with the old resume. Analyze a job again to update its score.';
+
+// { text, createProfile? }: saves the edited resume to data/resume.md after copying the old one.
+// While the app shows the example profile, saving needs createProfile: true, because it creates
+// data/resume.md and the app then uses CG's own profile.
+function saveResumeEdits(req, res, ctx, body) {
+  onlyKeys(body, ['text', 'createProfile']);
+  if (body.createProfile !== undefined && typeof body.createProfile !== 'boolean') throw new HttpError(400, 'createProfile must be true or false.');
+  if (loadProfile(ctx.profileOptions).source === 'example' && body.createProfile !== true) {
+    throw new HttpError(409, 'The app is showing the fictional example profile. Saving creates data/resume.md, and the app then uses your own profile instead of the example.', { needsConfirm: true });
+  }
+  let saved;
+  try {
+    saved = saveResume(body.text, { dataDir: ctx.profileOptions.dataDir });
+  } catch (err) {
+    if (err instanceof ResumeSaveError) throw new HttpError(400, err.message);
+    throw err;
+  }
+  sendJson(res, 200, { profile: loadProfile(ctx.profileOptions), backup: saved.backup, note: STALE_SCORES });
+}
+
 const isActive = (run) => run?.state === 'queued' || run?.state === 'running';
 
 // What each kind of background run does. run.stage is shown on the page while it runs.
@@ -448,19 +518,27 @@ const TASK_RUNS = {
     const letter = await draftLetter({ profile: loadProfile(ctx.profileOptions), job, analysis, fetch: ctx.llmFetch });
     run.letterId = saveLetter(ctx.db, job.id, letter);
   },
+  async resumeReview(ctx, id, run, { text, provider }) {
+    run.stage = 'review';
+    run.result = await reviewResume({ resume: text, provider, fetch: ctx.llmFetch, apiKey: ctx.env.ANTHROPIC_API_KEY });
+  },
+  async resumeRevise(ctx, id, run, { text, items, provider }) {
+    run.stage = 'revise';
+    run.result = await reviseSuggestions({ resume: text, items, provider, fetch: ctx.llmFetch, apiKey: ctx.env.ANTHROPIC_API_KEY });
+  },
 };
 
-// Runs analyses, letter drafts and searches in the background, one at a time (the local model handles one
+// Runs analyses, letter drafts, searches and resume reviews in the background, one at a time (the local model handles one
 // request at a time anyway). The page polls the job to follow progress, so no request waits on the model.
 function createRunner(ctx) {
   const runs = new Map();
   let queue = Promise.resolve();
 
-  async function execute(kind, id, run) {
+  async function execute(kind, id, run, input) {
     run.state = 'running';
     run.startedAt = new Date().toISOString();
     try {
-      await TASK_RUNS[kind](ctx, id, run);
+      await TASK_RUNS[kind](ctx, id, run, input);
       run.state = 'done';
     } catch (err) {
       run.state = 'failed';
@@ -468,7 +546,7 @@ function createRunner(ctx) {
         run.error = { message: err.message, kind: err.kind, raw: err.raw, details: err.details };
       } else {
         console.error(err);
-        const what = { letter: 'The letter draft', search: 'The search', analyze: 'The analysis' }[kind];
+        const what = { letter: 'The letter draft', search: 'The search', analyze: 'The analysis', resumeReview: 'The resume review', resumeRevise: 'The rewrite with your answers' }[kind];
         run.error = { message: `${what} failed on the server. Details are in the terminal.`, kind: 'server', raw: null, details: [] };
       }
     }
@@ -477,15 +555,16 @@ function createRunner(ctx) {
 
   return {
     get: (kind, id) => runs.get(`${kind}:${id}`) ?? null,
-    // kind is analyze or letter (id is the job), or search (id is 0). A run already queued or running
-    // for the same kind and id is reused.
-    start(kind, id) {
+    // kind is analyze or letter (id is the job), or search, resumeReview or resumeRevise (id is 0).
+    // A run already queued or running for the same kind and id is reused. input is handed to the
+    // task as it is and never put on the run, which the page reads.
+    start(kind, id, input) {
       const key = `${kind}:${id}`;
       const current = runs.get(key);
       if (isActive(current)) return { run: current, started: false };
       const run = { kind, state: 'queued', stage: null, queuedAt: new Date().toISOString(), startedAt: null, finishedAt: null, error: null, analysisId: null, letterId: null };
       runs.set(key, run);
-      queue = queue.then(() => execute(kind, id, run));
+      queue = queue.then(() => execute(kind, id, run, input));
       return { run, started: true };
     },
     // Resolves when every queued run has finished (for tests).

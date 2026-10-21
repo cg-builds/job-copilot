@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../server.mjs';
@@ -663,3 +663,170 @@ test('a search runs in the background and fills the inbox; matches can be kept o
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+// ---- Milestone 8: resume editor ----
+
+const weakResume = readFileSync(new URL('../examples/resume-weak.md', import.meta.url), 'utf8');
+
+// The fake model for resume runs: the recorded resume-weak replies. While resumeModel.hold is a
+// promise, replies wait for it (to catch a run in progress).
+const resumeModel = { hold: null };
+async function resumeFetch(url, init) {
+  if (resumeModel.hold) await resumeModel.hold;
+  const { properties } = JSON.parse(init.body).format;
+  return new Response(fixture(`ollama/resume-weak.${properties.rewrites ? 'revise' : 'review'}.json`));
+}
+
+// Runs fn against a separate app with its own empty data folder (so saving never changes the shared
+// one) and no Claude key.
+async function withResumeApp(fn) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-copilot-resume-'));
+  const app = createApp({ db: openDb(':memory:'), profileOptions: { dataDir, examplesDir: DEFAULT_EXAMPLES_DIR }, llmFetch: resumeFetch, env: {}, today: () => TODAY });
+  await new Promise((resolve) => app.listen(0, '127.0.0.1', resolve));
+  const at = app.address().port;
+  const send = (method, path, body, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const all = { host: `127.0.0.1:${at}`, origin: `http://127.0.0.1:${at}`, 'content-type': 'application/json', ...headers };
+      for (const [k, v] of Object.entries(all)) if (v === null) delete all[k];
+      const req = request({ host: '127.0.0.1', port: at, path, method, headers: all }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => (text += chunk));
+        res.on('end', () => resolve({ status: res.statusCode, body: text ? JSON.parse(text) : null }));
+      });
+      req.on('error', reject);
+      req.end(body === undefined ? '' : JSON.stringify(body));
+    });
+  try {
+    await fn({ send, app, dataDir });
+  } finally {
+    resumeModel.hold = null;
+    await app.runner.idle();
+    await new Promise((resolve) => app.close(resolve));
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+}
+
+test('a resume review answers with the rule checks at once and finishes in the background', () =>
+  withResumeApp(async ({ send, app }) => {
+    assert.deepEqual((await send('GET', '/api/resume/review')).body, { review: null, revise: null });
+    const started = await send('POST', '/api/resume/review', { text: weakResume });
+    assert.equal(started.status, 202);
+    assert.equal(started.body.issues.length, 23);
+    assert.equal(started.body.issues[0].id, 'contact_phone');
+    assert.equal(started.body.run.kind, 'resumeReview');
+
+    await app.runner.idle();
+    const { review, revise } = (await send('GET', '/api/resume/review')).body;
+    assert.equal(review.state, 'done');
+    assert.equal(review.result.suggestions.length, 7);
+    assert.equal(review.result.model, 'ollama/qwen3.8:27b');
+    assert.equal(review.input, undefined, 'the resume text is not kept on the run');
+    assert.equal(revise, null);
+  }));
+
+test('resume review input is checked before anything runs', () =>
+  withResumeApp(async ({ send }) => {
+    const cases = [
+      [{ text: '   ' }, /empty/],
+      [{ text: 42 }, /must be text/],
+      [{ text: weakResume, model: 'x' }, /Unknown field: model/],
+      [{ text: weakResume, provider: 'gpt' }, /provider must be ollama or claude/],
+      [{ text: weakResume, provider: 'claude' }, /ANTHROPIC_API_KEY is not set/],
+    ];
+    for (const [body, error] of cases) {
+      const res = await send('POST', '/api/resume/review', body);
+      assert.equal(res.status, 400, JSON.stringify(body).slice(0, 60));
+      assert.match(res.body.error, error);
+    }
+    assert.equal((await send('POST', '/api/resume/review', { text: weakResume }, { origin: 'http://evil.example' })).status, 403);
+    assert.deepEqual((await send('GET', '/api/resume/review')).body, { review: null, revise: null });
+  }));
+
+test('a second resume review while one is running is refused, not joined', () =>
+  withResumeApp(async ({ send, app }) => {
+    let release;
+    resumeModel.hold = new Promise((resolve) => (release = resolve));
+    assert.equal((await send('POST', '/api/resume/review', { text: weakResume })).status, 202);
+    const again = await send('POST', '/api/resume/review', { text: `${weakResume}\n- Built 2 more sites` });
+    assert.equal(again.status, 409);
+    assert.match(again.body.error, /still running/);
+    release();
+    await app.runner.idle();
+    assert.equal((await send('POST', '/api/resume/review', { text: weakResume })).status, 202, 'a new review can start once it is done');
+  }));
+
+test('answers are checked, then the rewrite runs in the background and flags new numbers', () =>
+  withResumeApp(async ({ send, app }) => {
+    const items = [
+      { id: 'r1', original: 'I am a hard working web developer who loves building websites and learning new things.', rewrite: 'Web developer with [number] years of experience', question: 'How many years?', answer: '6 years' },
+      { id: 'r2', original: 'Responsible for building websites for clients', rewrite: 'Built [number] websites for Bright Harbor Agency clients', question: 'How many?', answer: 'about 40' },
+    ];
+    const bad = [
+      [{ text: weakResume, items: [] }, /at least one/],
+      [{ text: weakResume, items: [{ ...items[0], answer: ' ' }] }, /empty/],
+      [{ text: '', items }, /empty/],
+      [{ text: weakResume, items, extra: 1 }, /Unknown field: extra/],
+    ];
+    for (const [body, error] of bad) {
+      const res = await send('POST', '/api/resume/revise', body);
+      assert.equal(res.status, 400);
+      assert.match(res.body.error, error);
+    }
+
+    const started = await send('POST', '/api/resume/revise', { text: weakResume, items });
+    assert.equal(started.status, 202);
+    assert.equal(started.body.run.kind, 'resumeRevise');
+    await app.runner.idle();
+    const { revise } = (await send('GET', '/api/resume/review')).body;
+    assert.equal(revise.state, 'done');
+    assert.deepEqual(revise.result.rewrites.map((r) => r.id), ['r1', 'r2']);
+    assert.deepEqual(revise.result.rewrites[1].flags.map((f) => [f.kind, f.value]), [['number', '45']]);
+  }));
+
+test('saving the resume asks first on the example profile, then keeps a backup of every older version', () =>
+  withResumeApp(async ({ send, dataDir }) => {
+    const first = await send('PUT', '/api/resume', { text: weakResume });
+    assert.equal(first.status, 409);
+    assert.equal(first.body.needsConfirm, true);
+    assert.match(first.body.error, /creates data\/resume\.md/);
+    assert.deepEqual(readdirSync(dataDir), [], 'nothing is written before CG confirms');
+
+    const created = await send('PUT', '/api/resume', { text: weakResume, createProfile: true });
+    assert.equal(created.status, 200);
+    assert.equal(created.body.backup, null);
+    assert.equal(created.body.profile.source, 'data');
+    assert.match(created.body.note, /made with the old resume/);
+
+    const edited = weakResume.replace('- Responsible for building websites for clients', '- Built 40 websites for Bright Harbor Agency clients');
+    const saved = await send('PUT', '/api/resume', { text: edited });
+    assert.equal(saved.status, 200, 'once data/resume.md exists no confirmation is needed');
+    assert.match(saved.body.backup, /^resume-history\/resume-\d{8}-\d{6}\.md$/);
+    assert.equal(readFileSync(join(dataDir, ...saved.body.backup.split('/')), 'utf8'), weakResume);
+    assert.match(saved.body.profile.resume, /Built 40 websites for Bright Harbor Agency clients/);
+    assert.deepEqual(readdirSync(dataDir).sort(), ['resume-history', 'resume.md'], 'no temp file is left behind');
+
+    const holes = await send('PUT', '/api/resume', { text: edited.replace('Built 40 websites', 'Built [number] websites') });
+    assert.equal(holes.status, 400);
+    assert.match(holes.body.error, /^Line 15 still has a placeholder/);
+    assert.match(readFileSync(join(dataDir, 'resume.md'), 'utf8'), /Built 40 websites/, 'a refused save changes nothing');
+  }));
+
+test('resume saves are checked like every other write', () =>
+  withResumeApp(async ({ send, dataDir }) => {
+    const cases = [
+      [{ text: weakResume, createProfile: 'yes' }, /createProfile must be true or false/],
+      [{ text: weakResume, backup: false }, /Unknown field: backup/],
+      [{ text: '', createProfile: true }, /empty/],
+    ];
+    for (const [body, error] of cases) {
+      const res = await send('PUT', '/api/resume', body);
+      assert.equal(res.status, 400);
+      assert.match(res.body.error, error);
+    }
+    const huge = await send('PUT', '/api/resume', { text: 'x'.repeat(300 * 1024), createProfile: true });
+    assert.equal(huge.status, 413);
+    assert.equal((await send('PUT', '/api/resume', { text: weakResume, createProfile: true }, { origin: null, referer: null })).status, 403);
+    assert.equal((await send('DELETE', '/api/resume')).status, 405);
+    assert.deepEqual(readdirSync(dataDir), []);
+  }));

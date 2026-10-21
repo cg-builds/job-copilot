@@ -71,6 +71,7 @@ test('valid preferences are cleaned up', () => {
     salaryFloor: null,
     dealbreakers: [' unpaid '],
     keywords: { ai: ['LLM'] },
+    priorities: [' Plugin roles first. ', 'Custom code over page builders.'],
   });
   assert.deepEqual(problems, []);
   assert.deepEqual(preferences, {
@@ -79,6 +80,7 @@ test('valid preferences are cleaned up', () => {
     salaryFloor: null,
     dealbreakers: ['unpaid'],
     keywords: { ai: ['LLM'], wordpress: [] },
+    priorities: ['Plugin roles first.', 'Custom code over page builders.'],
   });
 });
 
@@ -89,6 +91,7 @@ test('bad values are reported and replaced by defaults', () => {
     salaryFloor: '90k',
     dealbreakers: 'unpaid',
     keywords: { ai: ['LLM', 42], design: [] },
+    priorities: 'remote first',
     salary: 1,
   });
   assert.deepEqual(preferences, { ...emptyPreferences(), keywords: { ai: ['LLM'], wordpress: [] } });
@@ -103,6 +106,7 @@ test('bad values are reported and replaced by defaults', () => {
     'dealbreakers must be a list of text',
     'keywords.ai: skipped an entry that is not text',
     'unknown field "keywords.design"',
+    'priorities must be a list of text',
   ]) {
     assert.ok(all.includes(expected), `missing problem: ${expected}`);
   }

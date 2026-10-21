@@ -10,8 +10,8 @@ For each numbered requirement, return one entry, in the same order:
 
 Then:
 
-- fit_score: a whole number from 0 to 100. Required items count far more than nice-to-haves. As a guide: 85 or more when almost every requirement is met; 70 to 84 when most are met with small gaps; 50 to 69 with several important gaps; below 50 for a poor fit. Lower the score when the job conflicts with the preferences (location, remote work, salary floor, dealbreakers).
+- fit_score: a whole number from 0 to 100. Required items count far more than nice-to-haves. As a guide: 85 or more when almost every requirement is met; 70 to 84 when most are met with small gaps; 50 to 69 with several important gaps; below 50 for a poor fit. Lower the score when the job conflicts with the preferences (location, remote work, salary floor, dealbreakers). The preferences may list priorities, most important first: add up to 10 points when the job matches an early priority, and lower the score when the job goes against one. Priorities never make up for missing required skills.
 - summary: two or three plain sentences on the fit, written to the job seeker as "you".
-- gaps: the most important missing or partly met items and any preference conflicts, most important first, at most 6, each a short phrase.
+- gaps: the most important missing or partly met items and any preference or priority conflicts, most important first, at most 6, each a short phrase.
 
 Write plain sentences and never use em dashes. Never invent experience the resume does not show. Reply with JSON only.

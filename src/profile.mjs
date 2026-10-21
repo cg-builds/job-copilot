@@ -10,7 +10,7 @@ export const DEFAULT_DATA_DIR = join(root, 'data');
 export const DEFAULT_EXAMPLES_DIR = join(root, 'examples');
 
 export const TRACKS = ['ai', 'wordpress'];
-const PREFERENCE_FIELDS = ['tracks', 'location', 'salaryFloor', 'dealbreakers', 'keywords'];
+const PREFERENCE_FIELDS = ['tracks', 'location', 'salaryFloor', 'dealbreakers', 'keywords', 'priorities'];
 const LOCATION_FIELDS = ['remote', 'hybridNear', 'maxCommuteMiles'];
 
 export function emptyPreferences() {
@@ -20,6 +20,7 @@ export function emptyPreferences() {
     salaryFloor: null,
     dealbreakers: [],
     keywords: { ai: [], wordpress: [] },
+    priorities: [],
   };
 }
 
@@ -177,6 +178,9 @@ export function validatePreferences(raw) {
       }
     }
   }
+
+  // Plain sentences for the scorer, most important first.
+  if (raw.priorities !== undefined) prefs.priorities = textList(raw.priorities, 'priorities', problems);
 
   return { preferences: prefs, problems };
 }

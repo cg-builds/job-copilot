@@ -1,7 +1,8 @@
-// The Resume tab: paste the resume or open a .txt or .md file, see the rule checks at once, then the
-// model's suggestions. CG accepts, edits or skips each one, answers the questions, previews the
-// changes and saves. Reviews run in the background on the server and live in memory only; this
-// view polls for progress. Text is always added with textContent, never parsed as HTML.
+// The Resume tab: opening it reviews the saved resume straight away (or the box takes a pasted
+// resume or a .txt or .md file), shows the rule checks at once, then the model's suggestions. CG
+// accepts, edits or skips each one, answers the questions, previews the changes and saves. Reviews
+// run in the background on the server and live in memory only; this view polls for progress. Text
+// is always added with textContent, never parsed as HTML.
 import { $, el, getJson, sendJson } from './ui.js';
 
 // Matches RESUME.maxChars in src/config.mjs; the server's check is the one that counts.
@@ -36,6 +37,7 @@ function seconds(fromIso) {
 // Kept while CG moves between tabs, so an unsaved review is not lost. A page reload starts fresh.
 const state = {
   draft: '',
+  origin: 'the text you pasted', // where the draft came from, for the line above the suggestions
   jobId: '', // the analyzed job to tailor to, or '' for a general review
   provider: 'ollama',
   reviewProvider: 'ollama', // the model of the current review; answers go to the same one
@@ -62,6 +64,28 @@ export function showResume() {
   page.loadPickers();
   render();
   if (isActive(state.reviewRun) || isActive(state.reviseRun)) follow();
+  else if (state.reviewed === null && !state.draft.trim()) reviewSaved();
+}
+
+// Nothing reviewed and nothing typed yet: review data/resume.md at once, with no paste step. The
+// server answers a review it already has for the same text, so a reload shows it again.
+async function reviewSaved() {
+  page.say('Opening your saved resume.', '');
+  const body = { saved: true, provider: state.provider };
+  if (state.jobId) body.jobId = Number(state.jobId);
+  try {
+    const { text, issues, run } = await sendJson('POST', '/api/resume/review', body);
+    if (state.reviewed !== null || state.draft.trim()) return; // CG started something else meanwhile
+    page.setText(text);
+    clearReview();
+    Object.assign(state, { reviewed: text, origin: 'your saved resume (data/resume.md)', issues, reviewRun: run, reviewProvider: state.provider });
+    takeReview(run);
+    page.hush();
+    render();
+    follow();
+  } catch (err) {
+    page.say(err.body?.needsResume ? err.message : `Could not review the saved resume: ${err.message}`, err.body?.needsResume ? '' : 'error');
+  }
 }
 
 // ---- The page ----
@@ -76,7 +100,7 @@ function buildPage() {
   const checkButton = el('button', { type: 'button', textContent: 'Check resume' });
   const savedButton = el('button', { type: 'button', className: 'secondary', textContent: 'Use my saved resume' });
   const fileButton = el('button', { type: 'button', className: 'secondary', textContent: 'Open a .txt or .md file' });
-  const editButton = el('button', { type: 'button', className: 'secondary', textContent: 'Edit the text', hidden: true });
+  const editButton = el('button', { type: 'button', className: 'secondary', textContent: 'Edit or use another resume', hidden: true });
   fileButton.addEventListener('click', () => file.click());
 
   // Tailoring and the model choice. Claude is offered only when the server has its key.
@@ -127,6 +151,7 @@ function buildPage() {
   };
   text.addEventListener('input', () => {
     state.draft = text.value;
+    if (state.origin !== 'the text you pasted') state.origin = 'your edited text';
     renderCounter();
   });
 
@@ -134,6 +159,7 @@ function buildPage() {
     try {
       const profile = await getJson('/api/profile');
       setText(profile.resume);
+      state.origin = profile.source === 'example' ? 'the fictional example resume' : 'your saved resume (data/resume.md)';
       say(profile.source === 'example' ? 'Loaded the fictional example resume, because data/resume.md does not exist yet.' : 'Loaded your saved resume.', 'ok');
     } catch (err) {
       say(`Could not load the saved resume: ${err.message}`);
@@ -158,6 +184,7 @@ function buildPage() {
       return;
     }
     setText(content);
+    state.origin = `the file ${chosen.name}`;
     say(`Opened ${chosen.name}.`, 'ok');
   });
 
@@ -176,6 +203,38 @@ function buildPage() {
   }
 
   renderCounter();
+  const intro = el('p', {
+    className: 'muted measure',
+    textContent:
+      'Paste your resume or open a .txt or .md file. Rule checks show at once; the local model then suggests better lines and asks you when a line needs a fact. Nothing is saved until you press Save.',
+  });
+  // While a review is shown, the box folds away to one line so the suggestions come first.
+  const reviewedNote = el('p', { className: 'muted measure', hidden: true });
+  const showButton = el('button', { type: 'button', className: 'secondary', hidden: true });
+  const editor = el('div', {}, el('label', { htmlFor: text.id, textContent: 'Resume text' }), text, counter);
+  let textShown = false;
+  showButton.addEventListener('click', () => {
+    textShown = !textShown;
+    lock(true);
+  });
+
+  function lock(locked) {
+    if (!locked) textShown = false;
+    text.readOnly = locked;
+    jobPick.disabled = locked || jobPick.options.length < 2;
+    modelPick.disabled = locked;
+    intro.hidden = pickers.hidden = locked;
+    editor.hidden = locked && !textShown;
+    reviewedNote.hidden = showButton.hidden = !locked;
+    reviewedNote.textContent = `Reviewing ${state.origin}.`;
+    showButton.textContent = textShown ? 'Hide the text' : 'Show the text';
+    checkButton.hidden = locked;
+    savedButton.hidden = locked;
+    fileButton.hidden = locked;
+    editButton.hidden = !locked;
+    if (text.value !== state.draft) setText(state.draft);
+  }
+
   const results = el('div');
   const node = el(
     'div',
@@ -184,38 +243,17 @@ function buildPage() {
       'section',
       { className: 'card' },
       el('h2', { textContent: 'Resume editor' }),
-      el('p', {
-        className: 'muted measure',
-        textContent:
-          'Paste your resume or open a .txt or .md file. Rule checks show at once; the local model then suggests better lines and asks you when a line needs a fact. Nothing is saved until you press Save.',
-      }),
-      el('label', { htmlFor: text.id, textContent: 'Resume text' }),
-      text,
-      counter,
+      intro,
+      reviewedNote,
+      editor,
       pickers,
-      el('div', { className: 'actions' }, checkButton, savedButton, fileButton, file, editButton),
+      el('div', { className: 'actions' }, checkButton, savedButton, fileButton, file, showButton, editButton),
       message,
     ),
     results,
   );
 
-  return {
-    node,
-    results,
-    loadPickers,
-    lock(locked) {
-      text.readOnly = locked;
-      jobPick.disabled = locked || jobPick.options.length < 2;
-      modelPick.disabled = locked;
-      checkButton.hidden = locked;
-      savedButton.hidden = locked;
-      fileButton.hidden = locked;
-      editButton.hidden = !locked;
-      if (text.value !== state.draft) setText(state.draft);
-    },
-    say,
-    hush: () => (message.hidden = true),
-  };
+  return { node, results, loadPickers, lock, setText, say, hush: () => (message.hidden = true) };
 }
 
 function clearReview() {
@@ -278,8 +316,10 @@ function follow() {
   setTimeout(tick, POLL_MS);
 }
 
+// The suggestions are taken once, when the run is first seen done (which is at once when the
+// server answers a review it already had).
 function takeReview(run) {
-  const firstTime = state.reviewRun.state !== 'done' && run.state === 'done';
+  const firstTime = run.state === 'done' && state.summary === null;
   state.reviewRun = run;
   if (firstTime) {
     state.summary = run.result.summary;

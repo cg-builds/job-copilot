@@ -1,5 +1,6 @@
 // Starts the local web app at http://127.0.0.1:8090 (npm start). Never listens on other interfaces.
 // npm start -- --example uses the fictional example profile and an in-memory database (for demos).
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdtempSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -449,17 +450,41 @@ function resumeTarget(ctx, jobId) {
   return jobTarget(job, analysis);
 }
 
-// { text, provider?, jobId? }: the rule checks come back at once; the model review runs in the
-// background, tailored to the job when jobId is given.
+// Which text, model and job a review is for, as a hash: the run keeps this, never the resume text.
+function reviewKey(text, provider, jobId) {
+  return createHash('sha256').update(JSON.stringify([text.replace(/\r\n?/g, '\n'), provider ?? null, jobId ?? null])).digest('hex');
+}
+
+// { text, provider?, jobId? } or { saved: true, provider?, jobId? }: the rule checks come back at
+// once; the model review runs in the background, tailored to the job when jobId is given.
+// saved: true reviews data/resume.md and answers with its text too, so opening the Resume tab goes
+// straight to the suggestions. A review of that same text, model and job that is running or done
+// is answered again instead of starting over, so a reload or a second visit does not wait again.
 function startResumeReview(req, res, ctx, body) {
-  onlyKeys(body, ['text', 'provider', 'jobId']);
-  const problem = resumeProblem(body.text);
+  onlyKeys(body, ['text', 'saved', 'provider', 'jobId']);
+  if (body.saved !== undefined && body.saved !== true) throw new HttpError(400, 'saved must be true or left out.');
+  if (body.saved && body.text !== undefined) throw new HttpError(400, 'Send text or saved: true, not both.');
+  let text = body.text;
+  if (body.saved) {
+    const profile = loadProfile(ctx.profileOptions);
+    if (profile.source !== 'data') {
+      throw new HttpError(409, 'There is no data/resume.md yet. Paste your resume or open a file, then save it to make it yours.', { needsResume: true });
+    }
+    text = profile.resume;
+  }
+  const problem = resumeProblem(text);
   if (problem) throw new HttpError(400, problem);
   const provider = resumeProvider(ctx, body.provider);
   const target = resumeTarget(ctx, body.jobId);
-  const issues = checkResume(body.text.replace(/\r\n?/g, '\n'));
-  const run = startResumeRun(ctx, 'resumeReview', { text: body.text, provider, target });
-  sendJson(res, 202, { issues, run });
+  const issues = checkResume(text.replace(/\r\n?/g, '\n'));
+  const key = reviewKey(text, provider, body.jobId);
+  const current = ctx.runner.get('resumeReview', 0);
+  if (body.saved && current && current.state !== 'failed' && current.textKey === key) {
+    return sendJson(res, 200, { text, issues, run: current });
+  }
+  const run = startResumeRun(ctx, 'resumeReview', { text, provider, target });
+  run.textKey = key;
+  sendJson(res, 202, body.saved ? { text, issues, run } : { issues, run });
 }
 
 // { text, items, provider? }: items are the suggestions CG answered (see reviseProblem).

@@ -764,6 +764,55 @@ test('a second resume review while one is running is refused, not joined', () =>
     assert.equal((await send('POST', '/api/resume/review', { text: weakResume })).status, 202, 'a new review can start once it is done');
   }));
 
+test('opening the Resume tab reviews the saved resume at once, and opening it again reuses that review', () =>
+  withResumeApp(async ({ send, app, dataDir }) => {
+    const none = await send('POST', '/api/resume/review', { saved: true });
+    assert.equal(none.status, 409, 'the example profile has no saved resume to fix');
+    assert.equal(none.body.needsResume, true);
+    assert.match(none.body.error, /no data\/resume\.md yet/);
+
+    writeFileSync(join(dataDir, 'resume.md'), weakResume);
+    let release;
+    resumeModel.hold = new Promise((resolve) => (release = resolve));
+    const first = await send('POST', '/api/resume/review', { saved: true, provider: 'ollama' });
+    assert.equal(first.status, 202);
+    assert.equal(first.body.text, weakResume, 'the page gets the text it shows above the suggestions');
+    assert.equal(first.body.issues.length, 23);
+    assert.match(first.body.run.textKey, /^[0-9a-f]{64}$/, 'a hash, never the resume text');
+
+    const whileRunning = await send('POST', '/api/resume/review', { saved: true, provider: 'ollama' });
+    assert.equal(whileRunning.status, 200, 'a reload while it runs joins the same review');
+    assert.equal(whileRunning.body.run.queuedAt, first.body.run.queuedAt);
+    release();
+    await app.runner.idle();
+
+    const afterwards = await send('POST', '/api/resume/review', { saved: true, provider: 'ollama' });
+    assert.equal(afterwards.status, 200);
+    assert.equal(afterwards.body.run.state, 'done');
+    assert.equal(afterwards.body.run.result.suggestions.length, 7);
+    assert.equal(resumeModel.requests.length, 1, 'the model ran once for all three opens');
+
+    // A changed resume, or a pasted review of the same text, starts a new review.
+    writeFileSync(join(dataDir, 'resume.md'), `${weakResume}\n- Built 2 more sites\n`);
+    const changed = await send('POST', '/api/resume/review', { saved: true, provider: 'ollama' });
+    assert.equal(changed.status, 202);
+    await app.runner.idle();
+    const pasted = await send('POST', '/api/resume/review', { text: weakResume });
+    assert.equal(pasted.status, 202);
+    assert.equal(pasted.body.text, undefined, 'pasted text is not sent back');
+    await app.runner.idle();
+    assert.equal(resumeModel.requests.length, 3);
+
+    for (const [body, error] of [
+      [{ saved: false }, /saved must be true/],
+      [{ saved: true, text: weakResume }, /not both/],
+    ]) {
+      const res = await send('POST', '/api/resume/review', body);
+      assert.equal(res.status, 400);
+      assert.match(res.body.error, error);
+    }
+  }));
+
 test('answers are checked, then the rewrite runs in the background and flags new numbers', () =>
   withResumeApp(async ({ send, app }) => {
     const items = [

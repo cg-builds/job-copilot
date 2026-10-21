@@ -15,6 +15,7 @@
         <a href="#/jobs">Jobs</a>
         <a href="#/inbox">New matches</a>
         <a href="#/add">Add a job</a>
+        <a href="#/resume">Resume</a>
         <a href="#/profile">Profile</a>
       </nav>
       <span id="status" class="status" role="status" hidden></span>
@@ -77,13 +78,20 @@
         <div id="job-content"></div>
       </section>
 
+      <section id="view-resume" hidden>
+        <div id="resume-content"></div>
+      </section>
+
       <section id="view-profile" hidden>
         <section class="card">
           <h2>Preferences</h2>
           <dl id="preferences" class="prefs"></dl>
         </section>
         <section class="card">
-          <h2>Resume</h2>
+          <div class="card-head">
+            <h2>Resume</h2>
+            <a class="button" href="#/resume">Improve this resume</a>
+          </div>
           <article id="resume" class="resume"></article>
         </section>
       </section>

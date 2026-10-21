@@ -2,6 +2,7 @@
 // app scores jobs against). Text is always added with textContent, never parsed as HTML.
 import { showInbox } from './inbox.js';
 import { showAdd, showJob, showJobs, checkModel } from './jobs.js';
+import { showResume } from './resume.js';
 import { $, TRACK_NAMES, el, getJson } from './ui.js';
 
 // Inline Markdown: **bold**, *italic*, `code` and [text](url) shown as "text (url)".
@@ -93,9 +94,9 @@ function showBanner(text, kind = 'info') {
   banner.hidden = false;
 }
 
-const VIEWS = ['jobs', 'inbox', 'add', 'job', 'profile'];
+const VIEWS = ['jobs', 'inbox', 'add', 'job', 'resume', 'profile'];
 
-// #/jobs (default), #/inbox, #/add, #/job/12, #/profile
+// #/jobs (default), #/inbox, #/add, #/job/12, #/resume, #/profile
 function route() {
   const [, name = 'jobs', id] = /^#\/(\w+)(?:\/(\d+))?/.exec(location.hash) ?? [];
   const view = VIEWS.includes(name) && (name !== 'job' || id) ? name : 'jobs';
@@ -107,6 +108,9 @@ function route() {
   else if (view === 'inbox') showInbox();
   else if (view === 'add') showAdd();
   else if (view === 'job') showJob(Number(id));
+  else if (view === 'resume') showResume();
+  // The resume can be saved from the Resume tab, so the profile is read again each time it is shown.
+  else if (view === 'profile') loadProfile();
   if (view !== 'profile') checkModel();
 }
 
@@ -121,7 +125,12 @@ async function main() {
     $('status').textContent = `Database problem: ${err.message}`;
     $('status').hidden = false;
   }
+  if (!location.hash.startsWith('#/profile')) await loadProfile();
+}
 
+async function loadProfile() {
+  $('banner').hidden = true;
+  $('problems').hidden = true;
   try {
     const profile = await getJson('/api/profile');
     if (profile.source === 'example') {

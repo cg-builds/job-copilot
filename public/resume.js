@@ -1,0 +1,626 @@
+// The Resume tab: paste the resume or open a .txt or .md file, see the rule checks at once, then the
+// model's suggestions. CG accepts, edits or skips each one, answers the questions, previews the
+// changes and saves. Reviews run in the background on the server and live in memory only; this
+// view polls for progress. Text is always added with textContent, never parsed as HTML.
+import { $, el, getJson, sendJson } from './ui.js';
+
+// Matches RESUME.maxChars in src/config.mjs; the server's check is the one that counts.
+const MAX_CHARS = 30000;
+const MAX_ANSWER_CHARS = 500;
+const POLL_MS = 1000;
+const SLOW_SECONDS = 180;
+const RULE_NAMES = {
+  action_verb: 'Action verb',
+  result: 'Result',
+  passive: 'Passive',
+  pronoun: 'Pronoun',
+  clarity: 'Clarity',
+  length: 'Length',
+  grammar: 'Grammar',
+  format: 'Format',
+  skills: 'Skills',
+  other: 'Other',
+};
+// The same placeholder rule as src/resume-review.mjs: "[number]" yes, a Markdown link no.
+const PLACEHOLDER = /\[[a-z][a-z /-]{1,30}\](?!\()/gi;
+const BULLET = /^\s*(?:[-*+•▪◦●]|\d{1,2}[.)])\s+/;
+
+const isActive = (run) => run?.state === 'queued' || run?.state === 'running';
+const placeholdersIn = (text) => [...new Set(text.match(PLACEHOLDER) ?? [])];
+
+function seconds(fromIso) {
+  return Math.max(0, Math.round((Date.now() - new Date(fromIso).getTime()) / 1000));
+}
+
+// Kept while CG moves between tabs, so an unsaved review is not lost. A page reload starts fresh.
+const state = {
+  draft: '',
+  reviewed: null, // the text the current review is for; the box is locked while it is set
+  issues: [],
+  reviewRun: null,
+  reviseRun: null,
+  summary: null,
+  items: [], // one per suggestion, see makeItem
+  saved: null,
+};
+let token = 0;
+let following = false;
+let page = null;
+
+window.addEventListener('beforeunload', (event) => {
+  if (state.items.some((i) => i.decision === 'accepted') && !state.saved) event.preventDefault();
+});
+
+export function showResume() {
+  token++;
+  if (!page) page = buildPage();
+  $('resume-content').replaceChildren(page.node);
+  render();
+  if (isActive(state.reviewRun) || isActive(state.reviseRun)) follow();
+}
+
+// ---- The page ----
+
+function buildPage() {
+  const text = el('textarea', { id: 'resume-text', className: 'resume-text', rows: 18, maxLength: MAX_CHARS, spellcheck: true, value: state.draft });
+  const counter = el('p', { className: 'small muted' });
+  const file = el('input', { type: 'file', accept: '.txt,.md,.markdown,text/plain,text/markdown', hidden: true });
+  const message = el('p', { className: 'message', role: 'status', hidden: true });
+  const say = (t, kind = 'error') => Object.assign(message, { textContent: t, className: `message ${kind}`, hidden: false });
+
+  const checkButton = el('button', { type: 'button', textContent: 'Check resume' });
+  const savedButton = el('button', { type: 'button', className: 'secondary', textContent: 'Use my saved resume' });
+  const fileButton = el('button', { type: 'button', className: 'secondary', textContent: 'Open a .txt or .md file' });
+  const editButton = el('button', { type: 'button', className: 'secondary', textContent: 'Edit the text', hidden: true });
+  fileButton.addEventListener('click', () => file.click());
+
+  const renderCounter = () => {
+    counter.textContent = `${text.value.length.toLocaleString()} of ${MAX_CHARS.toLocaleString()} characters`;
+  };
+  text.addEventListener('input', () => {
+    state.draft = text.value;
+    renderCounter();
+  });
+
+  savedButton.addEventListener('click', async () => {
+    try {
+      const profile = await getJson('/api/profile');
+      setText(profile.resume);
+      say(profile.source === 'example' ? 'Loaded the fictional example resume, because data/resume.md does not exist yet.' : 'Loaded your saved resume.', 'ok');
+    } catch (err) {
+      say(`Could not load the saved resume: ${err.message}`);
+    }
+  });
+
+  file.addEventListener('change', async () => {
+    const chosen = file.files[0];
+    file.value = '';
+    if (!chosen) return;
+    if (/\.(docx?|pdf|rtf|odt|pages)$/i.test(chosen.name)) {
+      say('Word and PDF files cannot be read here. Save the resume as .txt from Word, or copy the text and paste it.');
+      return;
+    }
+    if (chosen.size > MAX_CHARS * 4) {
+      say(`${chosen.name} is too large for a resume. The limit is ${MAX_CHARS.toLocaleString()} characters.`);
+      return;
+    }
+    const content = (await chosen.text()).replace(/^﻿/, '');
+    if (/[\u0000-\u0008\u000e-\u001f]/.test(content)) {
+      say(`${chosen.name} does not look like a text file. Save the resume as .txt, or paste the text.`);
+      return;
+    }
+    setText(content);
+    say(`Opened ${chosen.name}.`, 'ok');
+  });
+
+  checkButton.addEventListener('click', () => startReview(checkButton, say));
+  editButton.addEventListener('click', () => {
+    if (state.items.some((i) => i.decision !== 'pending' || i.answer) && !state.saved && !confirm('Editing the text clears this review and your choices. Continue?')) return;
+    clearReview();
+    render();
+    text.focus();
+  });
+
+  function setText(value) {
+    text.value = value.slice(0, MAX_CHARS);
+    state.draft = text.value;
+    renderCounter();
+  }
+
+  renderCounter();
+  const results = el('div');
+  const node = el(
+    'div',
+    {},
+    el(
+      'section',
+      { className: 'card' },
+      el('h2', { textContent: 'Resume editor' }),
+      el('p', {
+        className: 'muted measure',
+        textContent:
+          'Paste your resume or open a .txt or .md file. Rule checks show at once; the local model then suggests better lines and asks you when a line needs a fact. Nothing is saved until you press Save.',
+      }),
+      el('label', { htmlFor: text.id, textContent: 'Resume text' }),
+      text,
+      counter,
+      el('div', { className: 'actions' }, checkButton, savedButton, fileButton, file, editButton),
+      message,
+    ),
+    results,
+  );
+
+  return {
+    node,
+    results,
+    lock(locked) {
+      text.readOnly = locked;
+      checkButton.hidden = locked;
+      savedButton.hidden = locked;
+      fileButton.hidden = locked;
+      editButton.hidden = !locked;
+      if (text.value !== state.draft) setText(state.draft);
+    },
+    say,
+    hush: () => (message.hidden = true),
+  };
+}
+
+function clearReview() {
+  Object.assign(state, { reviewed: null, issues: [], reviewRun: null, reviseRun: null, summary: null, items: [], saved: null });
+  page.listCard = null;
+  page.results.replaceChildren();
+}
+
+async function startReview(button, say) {
+  const text = state.draft;
+  if (!text.trim()) {
+    say('Paste your resume first, or open a file.');
+    return;
+  }
+  button.disabled = true;
+  try {
+    const { issues, run } = await sendJson('POST', '/api/resume/review', { text });
+    clearReview();
+    Object.assign(state, { reviewed: text, issues, reviewRun: run });
+    page.hush();
+    render();
+    follow();
+  } catch (err) {
+    say(err.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// Follows the review and the rewrite with answers while either is queued or running.
+function follow() {
+  if (following) return;
+  following = true;
+  const mine = token;
+  const tick = async () => {
+    if (mine !== token) {
+      following = false;
+      return;
+    }
+    let data;
+    try {
+      data = await getJson('/api/resume/review');
+    } catch {
+      setTimeout(tick, 5000);
+      return;
+    }
+    if (mine !== token) {
+      following = false;
+      return;
+    }
+    // Only runs this page started count; an older run from before a reload is ignored.
+    if (data.review && state.reviewRun && data.review.queuedAt === state.reviewRun.queuedAt) takeReview(data.review);
+    if (data.revise && state.reviseRun && data.revise.queuedAt === state.reviseRun.queuedAt) takeRevise(data.revise);
+    render();
+    if (isActive(state.reviewRun) || isActive(state.reviseRun)) setTimeout(tick, POLL_MS);
+    else following = false;
+  };
+  setTimeout(tick, POLL_MS);
+}
+
+function takeReview(run) {
+  const firstTime = state.reviewRun.state !== 'done' && run.state === 'done';
+  state.reviewRun = run;
+  if (firstTime) {
+    state.summary = run.result.summary;
+    state.items = run.result.suggestions.map(makeItem);
+  }
+}
+
+function takeRevise(run) {
+  const firstTime = state.reviseRun.state !== 'done' && run.state === 'done';
+  state.reviseRun = run;
+  if (!firstTime) return;
+  for (const r of run.result.rewrites) {
+    const item = state.items.find((i) => i.s.id === r.id);
+    if (!item) continue;
+    Object.assign(item, { modelText: r.rewrite, text: r.rewrite, flags: r.flags, confirmed: new Set(), revised: true });
+    if (item.decision === 'accepted') item.decision = 'pending';
+    item.view?.refresh(true);
+  }
+}
+
+// s is a suggestion from the server. text is what would go in the resume; it starts as the model's
+// rewrite and CG can edit it. A flag blocks Accept until it is confirmed or CG edits the line.
+function makeItem(s) {
+  return { s, modelText: s.rewrite, text: s.rewrite, flags: s.flags, confirmed: new Set(), answer: '', decision: 'pending', revised: false, view: null };
+}
+
+// ---- Rendering ----
+
+function render() {
+  page.lock(state.reviewed !== null);
+  if (state.reviewed === null) return;
+  if (!page.layout) {
+    page.side = el('aside', { className: 'resume-side' });
+    page.main = el('div', { className: 'resume-main' });
+    page.layout = el('div', { className: 'resume-layout' }, page.main, page.side);
+  }
+  if (!page.results.contains(page.layout)) page.results.replaceChildren(page.layout);
+  renderMain();
+  renderSide();
+}
+
+function progressCard(run, title, what, usually) {
+  // A run is queued for a moment before it starts; only a longer wait means another task is ahead.
+  const waiting = run.state === 'queued' && seconds(run.queuedAt) > 2;
+  const elapsed = seconds(waiting ? run.queuedAt : run.startedAt ?? run.queuedAt);
+  return el(
+    'section',
+    { className: 'card progress-card', ariaBusy: 'true' },
+    el('h2', { textContent: waiting ? 'Waiting for the model to finish another task' : title }),
+    el('progress', { ariaLabel: what }),
+    el('p', { role: 'status', textContent: `${waiting ? 'Queued' : 'Working'}. ${elapsed} seconds so far; it usually takes ${usually}.` }),
+    elapsed > SLOW_SECONDS ? el('p', { className: 'muted', textContent: 'Still working. If the model does not answer within 5 minutes, this stops and says so.' }) : null,
+  );
+}
+
+function failedCard(run, title, retry) {
+  const e = run.error ?? {};
+  const button = el('button', { type: 'button', textContent: 'Try again' });
+  button.addEventListener('click', () => retry(button));
+  return el(
+    'section',
+    { className: 'card banner error', role: 'alert' },
+    el('h2', { textContent: title }),
+    el('p', { textContent: e.message ?? 'Unknown error.' }),
+    e.details?.length ? el('ul', {}, ...e.details.slice(0, 8).map((d) => el('li', { textContent: d }))) : null,
+    e.raw ? el('details', {}, el('summary', { textContent: 'Raw model reply' }), el('pre', { className: 'raw', textContent: e.raw })) : null,
+    el('div', { className: 'actions' }, button),
+  );
+}
+
+function renderMain() {
+  const run = state.reviewRun;
+  if (isActive(run)) {
+    page.main.replaceChildren(progressCard(run, 'Reviewing your resume with the local model', 'Resume review in progress', '1 to 3 minutes'));
+    page.listCard = null;
+    return;
+  }
+  if (run?.state === 'failed') {
+    page.main.replaceChildren(failedCard(run, 'The review did not finish', (button) => startReview(button, page.say)));
+    page.listCard = null;
+    return;
+  }
+  if (!page.listCard) page.listCard = suggestionsCard();
+  page.main.replaceChildren(page.listCard.node);
+  page.listCard.update();
+}
+
+function suggestionsCard() {
+  const r = state.reviewRun.result;
+  const status = el('div');
+  const answersButton = el('button', { type: 'button', textContent: 'Rewrite with my answers' });
+  const answersMessage = el('p', { className: 'message', role: 'status', hidden: true });
+  answersButton.addEventListener('click', () => sendAnswers(answersButton, answersMessage));
+  const answersBar = el('div', { className: 'answers-bar' }, el('p', { className: 'small muted' }), el('div', { className: 'actions' }, answersButton), answersMessage);
+
+  const list = el('ol', { className: 'suggestions' }, ...state.items.map((item) => (item.view ??= suggestionView(item)).node));
+  const notes = [
+    r.dropped ? `${r.dropped} suggestion${r.dropped > 1 ? 's were' : ' was'} left out because the quoted line is not in your resume.` : null,
+    ...r.notes,
+    `Reviewed by ${r.model}${r.redacted ? '; your name and contact details were removed before sending' : ''}.`,
+  ].filter(Boolean);
+
+  const node = el(
+    'section',
+    { className: 'card' },
+    el('div', { className: 'card-head' }, el('h2', {}, 'Suggestions ', el('span', { className: 'count', textContent: String(state.items.length) }))),
+    el('p', { className: 'measure', textContent: state.summary }),
+    answersBar,
+    status,
+    state.items.length ? list : el('p', { className: 'muted', textContent: 'The model found no lines worth changing. Check the rule checks for anything left.' }),
+    el('ul', { className: 'small muted notes' }, ...notes.map((n) => el('li', { textContent: n }))),
+  );
+
+  return {
+    node,
+    update() {
+      const run = state.reviseRun;
+      const asked = state.items.filter((i) => i.s.question && placeholdersIn(i.text).length);
+      const answered = asked.filter((i) => i.answer.trim());
+      answersBar.hidden = !asked.length && !isActive(run);
+      answersBar.querySelector('p').textContent = asked.length
+        ? `${answered.length} of ${asked.length} questions answered. The model rewrites those lines using only your answers; skip any you cannot answer.`
+        : 'All questions are answered.';
+      answersButton.disabled = !answered.length || isActive(run);
+      if (isActive(run)) status.replaceChildren(progressCard(run, 'Rewriting with your answers', 'Rewrite in progress', 'under a minute'));
+      else if (run?.state === 'failed') status.replaceChildren(failedCard(run, 'The rewrite did not finish', (button) => sendAnswers(button, answersMessage)));
+      else status.replaceChildren();
+      for (const item of state.items) item.view.refresh(false);
+    },
+  };
+}
+
+async function sendAnswers(button, message) {
+  const items = state.items
+    .filter((i) => i.s.question && i.answer.trim() && placeholdersIn(i.text).length && i.decision !== 'skipped')
+    .map((i) => ({ id: i.s.id, original: i.s.original, rewrite: i.text, question: i.s.question, answer: i.answer.trim() }));
+  if (!items.length) return;
+  button.disabled = true;
+  try {
+    ({ run: state.reviseRun } = await sendJson('POST', '/api/resume/revise', { text: state.reviewed, items }));
+    message.hidden = true;
+    render();
+    follow();
+  } catch (err) {
+    Object.assign(message, { textContent: err.message, className: 'message error', hidden: false });
+    button.disabled = false;
+  }
+}
+
+// Why Accept is not available yet, or null when it is.
+function blocker(item) {
+  if (item.s.action === 'remove') return null;
+  if (!item.text.trim()) return 'The line is empty. Write it, or skip this suggestion.';
+  const holes = placeholdersIn(item.text);
+  if (holes.length) return `Still has ${holes.join(', ')}. Answer the question, or edit the line yourself.`;
+  const edited = item.text.trim() !== item.modelText.trim();
+  const open = item.flags.filter((f, n) => !item.confirmed.has(n));
+  if (open.length && !edited) return 'Confirm each item to check, or edit the line.';
+  const other = state.items.find((i) => i !== item && i.decision === 'accepted' && i.s.line === item.s.line);
+  if (other) return `Line ${item.s.line} already has an accepted change.`;
+  return null;
+}
+
+function suggestionView(item) {
+  const { s } = item;
+  const remove = s.action === 'remove';
+  const statusPill = el('span', { className: 'pill' });
+  // One resume line, but two rows tall so a long rewrite can be read whole. Line breaks become spaces.
+  const line = el('textarea', { id: `edit-${s.id}`, className: 'line-edit', rows: 2, maxLength: 600, value: item.text, spellcheck: true });
+  const answer = el('input', { type: 'text', id: `answer-${s.id}`, maxLength: MAX_ANSWER_CHARS, value: item.answer, autocomplete: 'off' });
+  const questionBox = el('div', { className: 'question' });
+  const flagsBox = el('ul', { className: 'flags' });
+  const why = el('p', { className: 'small warn-text', role: 'status' });
+  const accept = el('button', { type: 'button', textContent: remove ? 'Remove the line' : 'Accept' });
+  const skip = el('button', { type: 'button', className: 'ghost', textContent: 'Skip' });
+  const undo = el('button', { type: 'button', className: 'link', textContent: 'Undo' });
+
+  line.addEventListener('input', () => {
+    if (/[\r\n]/.test(line.value)) line.value = line.value.replace(/\s*[\r\n]+\s*/g, ' ');
+    item.text = line.value;
+    if (item.decision === 'accepted') item.decision = 'pending';
+    refresh(false);
+    state.saved = null;
+    renderSide();
+  });
+  answer.addEventListener('input', () => {
+    item.answer = answer.value;
+    page.listCard?.update();
+  });
+  accept.addEventListener('click', () => decide('accepted'));
+  skip.addEventListener('click', () => decide('skipped'));
+  undo.addEventListener('click', () => decide('pending'));
+
+  function decide(decision) {
+    item.decision = decision;
+    state.saved = null;
+    page.listCard?.update();
+    renderSide();
+  }
+
+  function renderFlags() {
+    flagsBox.replaceChildren(
+      ...item.flags.map((f, n) => {
+        const box = el('input', { type: 'checkbox', id: `flag-${s.id}-${n}`, checked: item.confirmed.has(n) });
+        box.addEventListener('change', () => {
+          if (box.checked) item.confirmed.add(n);
+          else item.confirmed.delete(n);
+          refresh(false);
+        });
+        return el(
+          'li',
+          { className: 'flag' },
+          el('span', { className: 'pill partly', textContent: f.kind === 'missing' ? 'Not rewritten' : 'Check' }),
+          ' ',
+          el('span', { textContent: f.message }),
+          f.kind === 'missing' ? null : el('label', { className: 'confirm', htmlFor: box.id }, box, ' This is true'),
+        );
+      }),
+    );
+    flagsBox.hidden = !item.flags.length;
+  }
+
+  // fromModel: the text and flags came back from the rewrite with answers.
+  function refresh(fromModel) {
+    if (fromModel) {
+      line.value = item.text;
+      renderFlags();
+    }
+    const holes = placeholdersIn(item.text);
+    questionBox.hidden = !(s.question && holes.length) || item.decision !== 'pending';
+    const reason = item.decision === 'pending' ? blocker(item) : null;
+    why.textContent = reason ?? '';
+    why.hidden = !reason;
+    accept.disabled = Boolean(reason);
+    const names = { pending: ['To decide', ''], accepted: [remove ? 'Will be removed' : 'Accepted', 'met'], skipped: ['Skipped', 'muted-pill'] };
+    const [label, kind] = names[item.decision];
+    statusPill.textContent = label;
+    statusPill.className = `pill ${kind}`;
+    node.classList.toggle('is-done', item.decision !== 'pending');
+    line.readOnly = item.decision !== 'pending';
+    accept.hidden = skip.hidden = item.decision !== 'pending';
+    undo.hidden = item.decision === 'pending';
+  }
+
+  questionBox.append(
+    el('label', { htmlFor: answer.id, textContent: s.question ?? '' }),
+    answer,
+    el('p', { className: 'hint', textContent: 'Answer in your own words; numbers are copied exactly. Then press "Rewrite with my answers" above.' }),
+  );
+
+  const node = el(
+    'li',
+    { className: 'suggestion' },
+    el(
+      'div',
+      { className: 'suggestion-head' },
+      el('span', { className: 'pill', textContent: RULE_NAMES[s.rule] ?? s.rule }),
+      el('span', { className: 'small muted', textContent: `Line ${s.line}${s.section ? ` · ${s.section}` : ''}` }),
+      statusPill,
+    ),
+    el('p', { textContent: s.problem }),
+    el('p', { className: 'small muted was-label', textContent: 'Now in your resume' }),
+    el('blockquote', { className: 'quote was' }, s.original),
+    remove
+      ? el('p', { className: 'small', textContent: 'Suggested: remove this line.' })
+      : el('div', {}, el('label', { htmlFor: line.id, textContent: 'Suggested line (you can edit it)' }), line),
+    questionBox,
+    flagsBox,
+    why,
+    el('div', { className: 'actions' }, accept, skip, undo),
+  );
+  renderFlags();
+  refresh(false);
+  return { node, refresh };
+}
+
+// ---- Rule checks, preview and save ----
+
+function renderSide() {
+  if (!page.side) return;
+  page.side.replaceChildren(saveCard(), checksCard());
+}
+
+function checksCard() {
+  const fixes = state.issues.filter((i) => i.severity === 'fix');
+  const tips = state.issues.filter((i) => i.severity === 'tip');
+  const item = (i) =>
+    el(
+      'li',
+      { className: 'check' },
+      el('span', { className: `pill ${i.severity === 'fix' ? 'partly' : ''}`, textContent: i.line ? `Line ${i.line}` : 'Resume' }),
+      el('div', {}, el('p', { textContent: i.message }), i.text ? el('p', { className: 'small muted clip', textContent: i.text }) : null),
+    );
+  return el(
+    'section',
+    { className: 'card checks' },
+    el('h2', {}, 'Rule checks ', el('span', { className: 'count', textContent: String(state.issues.length) })),
+    el('p', { className: 'small muted', textContent: 'From the Harvard and Indeed resume guides. Found without the model, on the text as it was checked.' }),
+    state.issues.length ? null : el('p', { textContent: 'No rule problems found.' }),
+    fixes.length ? el('h3', { textContent: `To fix (${fixes.length})` }) : null,
+    fixes.length ? el('ul', { className: 'checks-list' }, ...fixes.map(item)) : null,
+    tips.length ? el('details', {}, el('summary', { textContent: `Tips (${tips.length})` }), el('ul', { className: 'checks-list' }, ...tips.map(item))) : null,
+  );
+}
+
+// The reviewed text with the accepted lines changed or removed. Line numbers come from that same
+// text, so each change lands where the review found it. Bullet markers and indents are kept. A
+// section heading left with nothing under it (the References line removed, say) goes too.
+// Returns { text, accepted, emptied: [heading text] }.
+function applyAccepted() {
+  const rows = state.reviewed.replace(/\r\n?/g, '\n').split('\n');
+  const accepted = state.items.filter((i) => i.decision === 'accepted');
+  for (const item of accepted) {
+    const raw = rows[item.s.line - 1];
+    if (raw === undefined || raw === null) continue;
+    const prefix = (BULLET.exec(raw) ?? /^\s*#{1,6}\s+/.exec(raw) ?? /^\s*/.exec(raw))[0];
+    rows[item.s.line - 1] = item.s.action === 'remove' ? null : prefix + item.text.trim();
+  }
+
+  const emptied = [];
+  if (accepted.some((i) => i.s.action === 'remove')) {
+    const kept = rows.filter((r) => r !== null);
+    const heading = (r) => /^\s*#{1,2}\s+\S/.test(r);
+    for (let i = 0; i < kept.length; i++) {
+      if (!/^\s*##\s+\S/.test(kept[i])) continue;
+      let next = i + 1;
+      while (next < kept.length && !kept[next].trim()) next++;
+      if (next === kept.length || heading(kept[next])) {
+        emptied.push(kept[i].replace(/^\s*##\s+/, '').trim());
+        kept.splice(i, next - i);
+        i--;
+      }
+    }
+    return { text: kept.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '\n'), accepted, emptied };
+  }
+  return { text: rows.join('\n'), accepted, emptied };
+}
+
+function saveCard() {
+  const { text, accepted, emptied } = applyAccepted();
+  const pending = state.items.filter((i) => i.decision === 'pending').length;
+  const message = el('p', { className: 'message', role: 'status', hidden: true });
+  const say = (t, kind) => Object.assign(message, { textContent: t, className: `message ${kind}`, hidden: false });
+  const save = el('button', { type: 'button', textContent: 'Save as my resume', disabled: !accepted.length });
+  save.addEventListener('click', () => saveResume(text, save, say));
+
+  const changes = accepted
+    .sort((a, b) => a.s.line - b.s.line)
+    .map((i) =>
+      el(
+        'li',
+        {},
+        el('p', { className: 'small muted', textContent: `Line ${i.s.line}` }),
+        el('del', { textContent: i.s.original }),
+        i.s.action === 'remove' ? el('p', { className: 'small muted', textContent: 'Removed.' }) : el('ins', { textContent: i.text.trim() }),
+      ),
+    );
+
+  const node = el(
+    'section',
+    { className: 'card save' },
+    el('h2', { textContent: 'Preview and save' }),
+    el('p', {
+      className: 'small muted',
+      textContent: `${accepted.length} accepted, ${pending} still to decide. Only accepted lines change; everything else stays as it is.`,
+    }),
+    changes.length ? el('details', { open: changes.length <= 6 }, el('summary', { textContent: `Changes (${changes.length})` }), el('ol', { className: 'changes' }, ...changes)) : null,
+    emptied.length ? el('p', { className: 'small muted', textContent: `The ${emptied.join(', ')} heading${emptied.length > 1 ? 's are' : ' is'} removed too, because nothing is left under ${emptied.length > 1 ? 'them' : 'it'}.` }) : null,
+    el('div', { className: 'actions' }, save),
+    message,
+    el('p', { className: 'small muted', textContent: 'Saving keeps a copy of the old resume in data/resume-history/. Nothing is sent anywhere.' }),
+  );
+  if (state.saved) say(state.saved, 'ok');
+  return node;
+}
+
+async function saveResume(text, button, say) {
+  button.disabled = true;
+  try {
+    let saved;
+    try {
+      saved = await sendJson('PUT', '/api/resume', { text });
+    } catch (err) {
+      if (!err.body?.needsConfirm) throw err;
+      if (!confirm(`${err.message}\n\nSave anyway?`)) {
+        button.disabled = false;
+        return;
+      }
+      saved = await sendJson('PUT', '/api/resume', { text, createProfile: true });
+    }
+    const where = saved.backup ? ` The old version is in data/${saved.backup}.` : '';
+    state.saved = `Saved to data/resume.md.${where} ${saved.note}`;
+    say(state.saved, 'ok');
+  } catch (err) {
+    say(err.message, 'error');
+    button.disabled = false;
+  }
+}

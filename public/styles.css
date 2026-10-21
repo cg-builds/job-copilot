@@ -1265,13 +1265,218 @@ ul.matches {
   margin: 20px 0;
 }
 
+/* ---- Resume editor: suggestions on the left, save and rule checks on the right ---- */
+
+.measure {
+  max-width: var(--measure);
+}
+
+.resume-text {
+  line-height: 22px;
+}
+
+.resume-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: var(--gap);
+  align-items: start;
+}
+
+.resume-main,
+.resume-side {
+  min-width: 0;
+}
+
+@media (min-height: 760px) {
+  .resume-side {
+    position: sticky;
+    top: 12px;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+  }
+}
+
+.answers-bar {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--raised);
+}
+
+.answers-bar .actions {
+  margin-top: 8px;
+}
+
+ol.suggestions {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+
+.suggestion {
+  padding: 20px 0;
+  border-top: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+
+.suggestion:first-child {
+  border-top: 0;
+}
+
+.suggestion > p,
+.suggestion .quote {
+  max-width: var(--measure);
+}
+
+.suggestion-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.suggestion-head .pill:last-child {
+  margin-left: auto;
+}
+
+.suggestion .was-label {
+  margin-top: 12px;
+}
+
+.suggestion .quote.was {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.suggestion label {
+  margin-top: 12px;
+}
+
+/* Grows with its text where supported; elsewhere it can be dragged taller. */
+.suggestion .line-edit {
+  field-sizing: content;
+  min-height: 60px;
+}
+
+.suggestion .question {
+  margin-top: 4px;
+  padding: 0 0 4px 12px;
+  border-left: 2px solid var(--notice-border);
+}
+
+.suggestion .flags {
+  margin-top: 8px;
+}
+
+.suggestion .warn-text {
+  margin-top: 8px;
+}
+
+.suggestion.is-done > :not(.suggestion-head):not(.actions) {
+  opacity: 0.6;
+}
+
+.suggestion .actions {
+  align-items: center;
+}
+
+.pill.muted-pill {
+  color: var(--muted);
+}
+
+ul.notes {
+  margin: 16px 0 0;
+  padding: 12px 0 0 20px;
+  border-top: 1px solid var(--rule);
+}
+
+ul.checks-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.check {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.check:first-child {
+  border-top: 0;
+}
+
+.check .pill {
+  justify-self: start;
+}
+
+.check .clip {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.checks details {
+  margin-top: 16px;
+}
+
+.checks details > summary {
+  margin-bottom: 4px;
+}
+
+ol.changes {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+ol.changes li {
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+
+ol.changes del,
+ol.changes ins {
+  display: block;
+  margin-top: 2px;
+}
+
+ol.changes del {
+  color: var(--muted);
+}
+
+ol.changes ins {
+  text-decoration: none;
+  background: var(--pill-positive-bg);
+  color: var(--pill-positive-ink);
+  border-radius: 4px;
+  padding: 2px 6px;
+  margin-left: -6px;
+}
+
+.save .actions {
+  margin-top: 12px;
+}
+
+.save > p:last-child {
+  margin-top: 12px;
+}
+
 /* ---- Tablet and phone ---- */
 
 @media (max-width: 960px) {
   .job-layout,
   .inbox-layout,
+  .resume-layout,
   #view-profile {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .resume-side {
+    position: static;
+    max-height: none;
   }
 
   /* The panel comes first in the page, so the score and the tracker lead. */

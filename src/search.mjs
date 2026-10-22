@@ -121,6 +121,18 @@ export function firstMatch(text, phrases) {
 }
 
 const WORKPLACE_WORDS = ['hybrid', 'on-site', 'onsite'];
+const REMOTE_WORDS = ['remote', 'anywhere', 'worldwide', 'distributed', 'work from home'];
+// A location that names only the country, which many boards use for remote US jobs.
+const COUNTRY_ONLY = new Set(['united states', 'usa', 'us', 'u.s.', 'north america']);
+
+// With remoteOnly, a stated location must say remote (or be just the country). Remotive only
+// lists remote jobs, and postings with no location are left to the scorer.
+function remoteOnlyMiss(posting, preferences) {
+  if (!preferences.location.remoteOnly || posting.source === 'remotive') return false;
+  const location = posting.location?.trim();
+  if (!location || COUNTRY_ONLY.has(location.toLowerCase())) return false;
+  return !firstMatch(location, REMOTE_WORDS);
+}
 
 // { keep: true } or { keep: false, reason, phrase }. Dealbreakers are checked without benefits and
 // legal boilerplate, so "unpaid leave" in a benefits list does not reject a job.
@@ -130,6 +142,7 @@ export function filterPosting(posting, preferences) {
   const body = `${posting.title ?? ''}\n${trimPosting(posting.text).text}`;
   const breaker = firstMatch(body, preferences.dealbreakers);
   if (breaker) return { keep: false, reason: 'dealbreaker', phrase: breaker };
+  if (remoteOnlyMiss(posting, preferences)) return { keep: false, reason: 'location', phrase: 'remote only' };
   const workplace = firstMatch(body, WORKPLACE_WORDS);
   const remote = posting.source === 'remotive' || firstMatch(posting.location ?? '', ['remote']);
   if (workplace && !remote && inHybridArea(posting.location, preferences) === false) return { keep: false, reason: 'location', phrase: workplace };

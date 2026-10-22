@@ -11,12 +11,12 @@ export const DEFAULT_EXAMPLES_DIR = join(root, 'examples');
 
 export const TRACKS = ['ai', 'wordpress'];
 const PREFERENCE_FIELDS = ['tracks', 'location', 'salaryFloor', 'dealbreakers', 'keywords', 'priorities'];
-const LOCATION_FIELDS = ['remote', 'hybridNear', 'maxCommuteMiles'];
+const LOCATION_FIELDS = ['remote', 'remoteOnly', 'hybridNear', 'maxCommuteMiles'];
 
 export function emptyPreferences() {
   return {
     tracks: [...TRACKS],
-    location: { remote: true, hybridNear: null, maxCommuteMiles: null },
+    location: { remote: true, remoteOnly: false, hybridNear: null, maxCommuteMiles: null },
     salaryFloor: null,
     dealbreakers: [],
     keywords: { ai: [], wordpress: [] },
@@ -149,6 +149,10 @@ export function validatePreferences(raw) {
       if (loc.remote !== undefined) {
         if (typeof loc.remote === 'boolean') prefs.location.remote = loc.remote;
         else problems.push('location.remote must be true or false');
+      }
+      if (loc.remoteOnly !== undefined) {
+        if (typeof loc.remoteOnly === 'boolean') prefs.location.remoteOnly = loc.remoteOnly;
+        else problems.push('location.remoteOnly must be true or false');
       }
       if (loc.hybridNear != null) {
         if (typeof loc.hybridNear === 'string' && loc.hybridNear.trim()) prefs.location.hybridNear = loc.hybridNear.trim();

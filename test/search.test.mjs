@@ -92,6 +92,20 @@ test('hybrid or on-site postings are kept only inside the hybridNear area', () =
   assert.deepEqual(filterPosting(job('Austin, TX', 'Hybrid role.'), noArea), { keep: true }, 'no rule without hybridNear');
 });
 
+test('remoteOnly keeps only postings whose location says remote', () => {
+  const prefs = { ...profile.preferences, location: { ...profile.preferences.location, remoteOnly: true } };
+  const job = (location, source = 'greenhouse') => ({ source, title: 'WordPress Developer', location, text: 'PHP and WordPress work.' });
+  const out = { keep: false, reason: 'location', phrase: 'remote only' };
+  assert.deepEqual(filterPosting(job('New York, NY'), prefs), out, 'inside the hybridNear area is still not remote');
+  assert.deepEqual(filterPosting(job('Austin, TX | Chicago, IL'), prefs), out);
+  for (const location of ['Remote - US', 'Austin, TX; US - Remote', 'Remote-Friendly | Austin, TX', 'Anywhere', 'United States', 'USA']) {
+    assert.deepEqual(filterPosting(job(location), prefs), { keep: true }, location);
+  }
+  assert.deepEqual(filterPosting(job('Austin, TX', 'remotive'), prefs), { keep: true }, 'Remotive only lists remote jobs');
+  assert.deepEqual(filterPosting(job(null), prefs), { keep: true }, 'no location is left to the scorer');
+  assert.deepEqual(filterPosting(job('Austin, TX'), profile.preferences), { keep: true }, 'off by default');
+});
+
 test('Ashby boards are searched, and their on-site job outside the area is filtered', async () => {
   const db = openDb(':memory:');
   const watchlist = { companies: [{ name: 'Quarrystone Labs', source: 'ashby', board: 'quarrystone' }], searches: [] };

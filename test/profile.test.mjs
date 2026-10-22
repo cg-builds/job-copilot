@@ -67,7 +67,7 @@ test('a byte order mark from Windows Notepad is ignored', () => {
 test('valid preferences are cleaned up', () => {
   const { preferences, problems } = validatePreferences({
     tracks: ['wordpress', 'wordpress'],
-    location: { remote: false, hybridNear: '  Testville, NY ', maxCommuteMiles: 25 },
+    location: { remote: false, remoteOnly: true, hybridNear: '  Testville, NY ', maxCommuteMiles: 25 },
     salaryFloor: null,
     dealbreakers: [' unpaid '],
     keywords: { ai: ['LLM'] },
@@ -76,7 +76,7 @@ test('valid preferences are cleaned up', () => {
   assert.deepEqual(problems, []);
   assert.deepEqual(preferences, {
     tracks: ['wordpress'],
-    location: { remote: false, hybridNear: 'Testville, NY', maxCommuteMiles: 25 },
+    location: { remote: false, remoteOnly: true, hybridNear: 'Testville, NY', maxCommuteMiles: 25 },
     salaryFloor: null,
     dealbreakers: ['unpaid'],
     keywords: { ai: ['LLM'], wordpress: [] },
@@ -87,7 +87,7 @@ test('valid preferences are cleaned up', () => {
 test('bad values are reported and replaced by defaults', () => {
   const { preferences, problems } = validatePreferences({
     tracks: ['crypto'],
-    location: { remote: 'yes', maxCommuteMiles: -5, office: 'x' },
+    location: { remote: 'yes', remoteOnly: 'yes', maxCommuteMiles: -5, office: 'x' },
     salaryFloor: '90k',
     dealbreakers: 'unpaid',
     keywords: { ai: ['LLM', 42], design: [] },
@@ -100,6 +100,7 @@ test('bad values are reported and replaced by defaults', () => {
     'unknown field "salary"',
     'tracks: unknown crypto',
     'location.remote must be true or false',
+    'location.remoteOnly must be true or false',
     'location.maxCommuteMiles must be a positive number',
     'unknown field "location.office"',
     'salaryFloor must be a positive number',

@@ -10,7 +10,7 @@ Nothing is ever sent, submitted or emailed for you. With the optional Claude mod
 - **Zero npm dependencies.** The JSON schema validator and the Word `.docx` reader are small modules written for this app.
 - **The model proposes, code verifies.** Every quote, claim and number the model produces is checked against the resume in ordinary code, and problems are flagged for the user, never hidden.
 - **Private and polite by design.** Listens on 127.0.0.1 only, with same-origin checks, a strict Content-Security-Policy and an SSRF guard. Job sources are limited to ones that allow automated access, with rate limits enforced from a request log in the database.
-- **195 unit tests** that run in under a second, using recorded model replies and fictional data. No test calls a live model or a job board.
+- **196 unit tests** that run in under a second, using recorded model replies and fictional data. No test calls a live model or a job board.
 - **Measured, not claimed:** an evaluation script compares the app's fit scores with the author's own labels on real postings.
 
 Read more: [architecture and diagrams](docs/architecture.md), [design decisions](docs/decisions.md), [write-up with method and results](docs/writeup.md).
@@ -30,7 +30,7 @@ All screenshots use the fictional example profile (Jordan Avery) and fictional c
 - **Draft a cover letter** in your voice from the resume, your preferences and the analysis. Before you see it, every claim is checked against the resume, numbers are checked against their source line, and em dashes and the 350 word limit are checked. Problems are flagged for you to confirm or fix, never silently removed. Edit, save, copy or download it as a `.txt`.
 - **Track** each application: saved, applied, interviewing, offer, rejected or withdrawn, with applied and follow-up dates and notes. Follow-ups due today are shown at the top.
 - **Improve your resume** in the Resume tab: paste it, use the saved one, or open a Word `.docx`, `.txt` or `.md` file (the review starts as soon as it opens; `.docx` is read in the browser, text, headings and bullets only). Rule checks based on the Harvard and Indeed resume guides show at once (pronouns, passive phrases, bullets without an action verb or a result, missing contact details, date problems and more); the local model then suggests a better version of each weak line. When a line needs a fact the resume does not give, it asks you instead of guessing, and a rewrite that brings in a number or name your resume and answers do not have is flagged. Pick an analyzed job to tailor the resume to it, or press "Tailor my resume to this job" on the job itself: the model asks whether you have the skills that job lists and your resume does not show, and adds nothing you have not confirmed. Accept, edit or skip each suggestion ("Accept all safe ones" takes every rewrite with nothing to check in one step), preview the changes and save; the old version is kept in `data/resume-history/`. The preview can also be downloaded as `.md` or plain `.txt`, saved or not.
-- **Auto-search** pulls new postings from your watchlist of Greenhouse, Lever and Ashby boards, Remotive, and (optionally) Adzuna. It skips postings it has already seen, merges duplicates found on two boards, filters by your keywords and dealbreakers, drops hybrid or on-site jobs outside your `hybridNear` area, and scores the rest into a "New matches" inbox ranked by fit.
+- **Auto-search** pulls new postings from your watchlist of Greenhouse, Lever and Ashby boards, Remotive, and (optionally) Adzuna. It skips postings it has already seen, merges duplicates found on two boards, filters by your keywords and dealbreakers, drops hybrid or on-site jobs outside your `hybridNear` area (or every job whose location does not say remote, with `remoteOnly`), and scores the rest into a "New matches" inbox ranked by fit.
 - **Evaluate** how closely the app's scores agree with your own judgment (`npm run eval`).
 
 ## Requirements
@@ -52,20 +52,24 @@ Runs on Windows, macOS and Linux.
 npm start -- --example
 ```
 
-Then open http://127.0.0.1:8090. Example mode uses the fictional profile in `examples/` and an in-memory database, so nothing is saved. Auto-search is turned off in example mode, because it would score real jobs against a fictional resume.
+Then open http://127.0.0.1:8090, or use `npm run open -- --example` to start the server and open the browser in one step. Example mode uses the fictional profile in `examples/` and an in-memory database, so nothing is saved. Auto-search is turned off in example mode, because it would score real jobs against a fictional resume.
 
 ## Use it for real
 
 Everything personal lives in `data/`, which git ignores.
 
 1. Put your resume in `data/resume.md` (Markdown).
-2. Copy `examples/preferences.json` to `data/preferences.json` and edit it: tracks, remote or hybrid location, salary floor, dealbreakers and keywords.
+2. Copy `examples/preferences.json` to `data/preferences.json` and edit it: tracks, remote or hybrid location, salary floor, dealbreakers and keywords. Two optional fields fine tune the results:
+   - `priorities`: plain sentences, most important first, such as "Fully remote" or "Small team". A job that matches an early priority scores up to 10 points higher, one that goes against a priority scores lower and the conflict is named in the gaps. Priorities never make up for missing required skills.
+   - `location.remoteOnly`: set to `true` to have auto-search drop any posting whose location does not say remote, anywhere, worldwide, distributed or work from home. Remotive jobs, locations that name only the country (such as "United States") and postings with no location are still scored. It is off by default.
 3. For auto-search, copy `examples/watchlist.starter.json` to `data/watchlist.json`. List the companies whose Greenhouse, Lever or Ashby boards you want watched (the board name is the part of the board's address after the domain, for example `anthropic` in `job-boards.greenhouse.io/anthropic` or `openai` in `jobs.ashbyhq.com/openai`) and the search terms for Remotive and Adzuna.
 4. Start the app:
 
    ```bash
    npm start
    ```
+
+   Or run `npm run open`, which starts the server when it is not already running and opens the app in your browser. On Windows, `tools\open-app.cmd` does the same and works from a double-click or a desktop shortcut.
 
 The app only listens on 127.0.0.1, so other machines cannot reach it.
 

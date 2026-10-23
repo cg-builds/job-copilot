@@ -28,7 +28,7 @@ The goal was a private, local tool that:
 
 **Evaluation.** CG labels 20 analyzed postings with a fit from 1 to 5 and apply or skip. `npm run eval` maps the app's 0 to 100 score to 1 to 5 (`1 + round(score / 25)`) and reports the share within 1 point, exact matches, apply or skip agreement (the app applies at 70 or more) and Spearman rank correlation. The prompts are tuned once, and the report is run before and after with `--save` and `--compare`.
 
-**Tests.** 195 unit tests run with recorded local-model replies and fictional postings only; no test calls a live model or a job board.
+**Tests.** 196 unit tests run with recorded local-model replies and fictional postings only; no test calls a live model or a job board.
 
 ## Results
 

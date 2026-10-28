@@ -1,146 +1,179 @@
 # Job Copilot
 
-A private job-search assistant that runs on your own computer. It finds postings from approved job boards, scores how well you fit each one with a local AI model, explains the gaps, drafts a cover letter built only from facts in your resume, and tracks your applications.
+Job Copilot is a private web app that runs on your own computer: it pulls postings from job boards that allow automated access, scores your fit against your resume with a local model, drafts cover letters and tracks applications, so a job search never means handing your resume to a third party. Every quote, claim and number the model returns is checked against the resume by ordinary code and flagged when it does not match, and the whole app runs on Node.js built-ins with zero npm dependencies.
 
-Nothing is ever sent, submitted or emailed for you. With the optional Claude model switched off, nothing leaves your computer except requests to the job boards.
+## Demo
 
-## At a glance
+**2-minute walkthrough:** [Watch on Loom](TODO-LOOM-URL)
 
-- **Stack:** Node.js 24 built-ins only (`node:http`, `node:sqlite`, `node:test`), plain HTML, CSS and JavaScript with no build step, a local LLM through Ollama with JSON-schema structured output, optional Claude.
-- **Zero npm dependencies.** The JSON schema validator and the Word `.docx` reader are small modules written for this app.
-- **The model proposes, code verifies.** Every quote, claim and number the model produces is checked against the resume in ordinary code, and problems are flagged for the user, never hidden.
-- **Private and polite by design.** Listens on 127.0.0.1 only, with same-origin checks, a strict Content-Security-Policy and an SSRF guard. Job sources are limited to ones that allow automated access, with rate limits enforced from a request log in the database.
-- **196 unit tests** that run in under a second, using recorded model replies and fictional data. No test calls a live model or a job board.
-- **Measured, not claimed:** an evaluation script compares the app's fit scores with the author's own labels on real postings.
-
-Read more: [architecture and diagrams](docs/architecture.md), [design decisions](docs/decisions.md), [write-up with method and results](docs/writeup.md).
-
-All screenshots use the fictional example profile (Jordan Avery) and fictional companies.
+All screenshots use the fictional example profile (Jordan Avery) and fictional companies from `examples/`.
 
 | | |
 | --- | --- |
 | ![New matches found by auto-search, ranked by fit](docs/screenshots/new-matches.png) | ![Job list with a follow-up due today](docs/screenshots/jobs.png) |
 | ![Fit analysis with resume evidence for each requirement](docs/screenshots/analysis.png) | ![Cover letter draft with a flagged claim](docs/screenshots/cover-letter.png) |
-| ![Profile page with the preferences and resume the app scores against](docs/screenshots/profile.png) | ![Resume editor tailoring the resume to an analyzed job, with questions for the job's missing skills](docs/screenshots/resume.png) |
+| ![Profile page with the preferences and resume the app scores against](docs/screenshots/profile.png) | ![Resume editor tailoring the resume to an analyzed job](docs/screenshots/resume.png) |
 
-## What it does
+The app never submits an application, sends email or contacts anyone. With Claude left off, the only outbound requests are reads from job boards and posting links you paste.
 
-- **Add a job** by pasting the posting or a link. Greenhouse and Lever links are read through their public APIs; other pages are fetched once as a best effort, with a clear "paste the text instead" when a site needs a login or blocks robots.
-- **Analyze** the posting with a local model: title, company, location, salary (only when the posting states it), a track (AI or WordPress/web), a fit score from 0 to 100, and every requirement marked met, partly met or missing with the resume line that supports it. Quotes that are not really in the resume are flagged.
-- **Draft a cover letter** in your voice from the resume, your preferences and the analysis. Before you see it, every claim is checked against the resume, numbers are checked against their source line, and em dashes and the 350 word limit are checked. Problems are flagged for you to confirm or fix, never silently removed. Edit, save, copy or download it as a `.txt`.
-- **Track** each application: saved, applied, interviewing, offer, rejected or withdrawn, with applied and follow-up dates and notes. Follow-ups due today are shown at the top.
-- **Improve your resume** in the Resume tab: paste it, use the saved one, or open a Word `.docx`, `.txt` or `.md` file (the review starts as soon as it opens; `.docx` is read in the browser, text, headings and bullets only). Rule checks based on the Harvard and Indeed resume guides show at once (pronouns, passive phrases, bullets without an action verb or a result, missing contact details, date problems and more); the local model then suggests a better version of each weak line. When a line needs a fact the resume does not give, it asks you instead of guessing, and a rewrite that brings in a number or name your resume and answers do not have is flagged. Pick an analyzed job to tailor the resume to it, or press "Tailor my resume to this job" on the job itself: the model asks whether you have the skills that job lists and your resume does not show, and adds nothing you have not confirmed. Accept, edit or skip each suggestion ("Accept all safe ones" takes every rewrite with nothing to check in one step), preview the changes and save; the old version is kept in `data/resume-history/`. The preview can also be downloaded as `.md` or plain `.txt`, saved or not.
-- **Auto-search** pulls new postings from your watchlist of Greenhouse, Lever and Ashby boards, Remotive, and (optionally) Adzuna. It skips postings it has already seen, merges duplicates found on two boards, filters by your keywords and dealbreakers, drops hybrid or on-site jobs outside your `hybridNear` area (or every job whose location does not say remote, with `remoteOnly`), and scores the rest into a "New matches" inbox ranked by fit.
-- **Evaluate** how closely the app's scores agree with your own judgment (`npm run eval`).
+## Tech stack
 
-## Requirements
+- **Runtime:** Node.js, `"engines": { "node": ">=24" }` in `package.json`. Verified here with Node v24.21.0 on Windows 11. ES modules (`"type": "module"`).
+- **Languages:** JavaScript (`.mjs` on the server, plain `.js` modules in the browser), HTML, CSS. Prompts are Markdown files in `prompts/`. Windows helper scripts are `.cmd` and `.ps1`.
+- **Frameworks and libraries:** none. `package.json` has no `dependencies` or `devDependencies` and there is no lockfile. The code uses Node built-ins: `node:http` and `node:https`, `node:sqlite`, `node:test`, `node:dns`, `node:net` (`BlockList`), `node:zlib`, `node:crypto`. Hand-written parts: a JSON schema validator (`src/llm/schema.mjs`), an HTML to text cleaner (`src/fetch-posting.mjs`) and a Word `.docx` reader that uses the browser's `DecompressionStream` (`public/docx.js`). The Geist font ships in `public/fonts/` under the OFL.
+- **Storage:** one SQLite file, `data/job-copilot.sqlite`, through `node:sqlite` (`DatabaseSync`), with 4 append-only migrations tracked in `PRAGMA user_version` (`src/db.mjs`). Personal files live in `data/`, which git ignores.
+- **Models and providers:** Ollama at `http://127.0.0.1:11434` with `qwen3.8:27b` and `num_ctx` 16384, using Ollama's `format` field for JSON-schema structured output (`src/config.mjs`, `src/llm/ollama.mjs`). Optional Claude through the Messages API over plain `fetch` with no SDK: `claude-opus-5-5`, effort `medium`, `max_tokens` 16000, JSON-schema output (`src/llm/claude.mjs`).
+- **Testing and tooling:** `node:test` with recorded model replies and fictional data (`test/`, `test/fixtures/`). `tools/lint.mjs` syntax-checks every `.mjs` file with `node --check`. `tools/check.cmd` runs lint and tests and prints `CHECK: PASS` or `CHECK: FAIL`.
 
-- [Node.js](https://nodejs.org/) 24 or newer. There are no npm dependencies to install.
-- [Ollama](https://ollama.com/) running locally with the model pulled:
+## Architecture and data flow
+
+One Node.js process serves the page in `public/` on 127.0.0.1:8090 and a small JSON API from a route table in `server.mjs`. Every request passes a Host check; every write must also be same-origin JSON under 256 KB. Reads and simple writes (tracker, inbox status, letter edits, resume save) go straight to `src/db.mjs` or `src/profile.mjs`. Model work (analysis, cover letter, resume review and rewrite, auto-search) is put on an in-memory queue that runs one job at a time, and the server answers at once with the run state, which the page polls.
+
+Each model task goes through `runTask` in `src/llm/index.mjs`. It picks Ollama or Claude from `src/config.mjs`, loads the prompt from `prompts/`, sends the task's JSON schema, validates the reply and retries once with the list of mistakes. The domain modules then check the answer against the source text in code: analysis quotes must be in the resume, a salary must be quoted from the posting, letter claims must cite a resume line that holds their numbers, and resume rewrites may not bring in numbers or names that are not in the resume or the user's answers. Results are stored with the name of the model that produced them. Auto-search fetches watchlist boards and search terms through rate limits logged in SQLite, drops postings it has seen, merges duplicates, filters, and scores up to 10 new matches per run with the same analysis code.
+
+| Step | Component | Files | Input | Output |
+| --- | --- | --- | --- | --- |
+| 1 | Page | `public/index.html`, `public/app.js`, `public/jobs.js`, `public/inbox.js`, `public/letter.js`, `public/resume.js`, `public/docx.js`, `public/ui.js` | Pasted posting or link, tracker edits, resume text or file | Same-origin JSON requests; polls run state |
+| 2 | Request guard and routes | `server.mjs` (`handle`, `ROUTES`, `sameOrigin`, `readJsonBody`) | HTTP request | Handler call, or a JSON error (400, 403, 404, 405, 409, 413, 415) |
+| 3 | Link fetch | `src/fetch-posting.mjs` | Posting URL | Posting text (Greenhouse or Lever API, else the page once), or a "paste the text" error |
+| 4 | Run queue | `server.mjs` (`createRunner`, `TASK_RUNS`) | Job id or resume text | Run state: queued, running, done or failed |
+| 5 | Domain logic | `src/analyze.mjs`, `src/letter.mjs`, `src/resume-review.mjs`, `src/search.mjs`, `src/sources/*.mjs` | Posting, profile, analysis, watchlist | Prompts for the model; postings for the inbox |
+| 6 | Model call | `src/llm/index.mjs`, `src/llm/ollama.mjs`, `src/llm/claude.mjs`, `src/llm/schema.mjs`, `prompts/*.md` | System prompt, user text, JSON schema | Schema-valid JSON and the model name, or an `LlmError` with the raw reply |
+| 7 | Checks in code | `src/analyze.mjs` (`quoteFound`, `checkEvidence`, `checkSalary`, `applyAreaRule`), `src/letter.mjs` (`claimFlags`, `styleFlags`), `src/resume-review.mjs` (`factFlags`) | Model JSON, resume, posting | Flags and corrected fields |
+| 8 | Storage | `src/db.mjs`, `src/profile.mjs` | Analyses, letters, tracker rows, fetch log, resume | `data/job-copilot.sqlite`, `data/resume.md`, `data/resume-history/` |
+
+```mermaid
+flowchart LR
+  page["1 Page<br/>public/"] -- "same-origin JSON" --> guard["2 Guard and routes<br/>server.mjs"]
+  guard --> link["3 Link fetch<br/>fetch-posting.mjs"]
+  guard --> queue["4 Run queue<br/>server.mjs"]
+  queue --> core["5 Domain logic<br/>analyze, letter,<br/>resume-review, search"]
+  core --> llm["6 runTask<br/>src/llm/"]
+  llm --> ollama["Ollama"]
+  llm -.-> claude["Claude, optional"]
+  core --> checks["7 Checks in code"]
+  checks --> db[("8 Storage<br/>node:sqlite, data/")]
+  guard --> db
+```
+
+**Patterns in the code:**
+
+- **One gateway for model calls with a single retry:** `src/llm/index.mjs`. `runTask` validates every reply against its schema, sends one retry that lists the mistakes, and then throws an error that carries the raw reply.
+- **Model output verified by string matching:** `src/analyze.mjs`, `src/letter.mjs`, `src/resume-review.mjs`. Quotes, numbers and names from the model are compared with normalized resume and posting text, and mismatches become flags the user confirms or fixes.
+- **Serial background queue with dedupe:** `server.mjs` (`createRunner`). Runs are keyed by kind and job id, executed one at a time on a promise chain, and a second start of an active run returns the existing one.
+- **Persistent rate limits:** `src/search.mjs` (`checkLimit`) with `source_fetches` in `src/db.mjs`. Every source request is logged, and per-day and per-minute limits are counted from that log before the next request, so they hold across restarts and across the page, the CLI and the scheduled task.
+- **Append-only migrations:** `src/db.mjs` (`MIGRATIONS`). The schema version is the number of migrations that have run, stored in `PRAGMA user_version`.
+- **SSRF guard at connect time:** `src/fetch-posting.mjs` (`checkUrl`, `safeLookup`). The DNS lookup used by `http.request` refuses private, loopback, link-local and reserved addresses, and every redirect is checked again.
+- **Injected I/O for tests:** `createApp` in `server.mjs` and `runSearch` in `src/search.mjs` take their model fetch, page fetch, environment, clock and sleep functions as arguments, so tests pass recorded replies and skip real delays.
+
+## Results
+
+No benchmark results published yet. `npm run eval` (`eval/run.mjs`) compares the app's fit scores with hand labels in `data/labels.json`, which is not committed, and no saved eval output is in the repository.
+
+| Metric | Result | Conditions | Source |
+| --- | --- | --- | --- |
+| Unit tests passing | 196 of 196 | `npm test` on Node v24.21.0, Windows 11; recorded model replies, no network | `test/*.test.mjs` |
+
+## Quickstart
+
+### Prerequisites
+
+- Node.js 24 or newer (see Known limitations about 24.0 and 24.1).
+- For analysis, letters, resume review and search scoring: [Ollama](https://ollama.com/) running on 127.0.0.1:11434 with the model pulled:
 
   ```bash
   ollama pull qwen3.8:27b
   ```
 
-- Optional: `ANTHROPIC_API_KEY` to use Claude for a task instead of the local model (set that task's `provider` to `claude` in `src/config.mjs`), and `ADZUNA_APP_ID` plus `ADZUNA_APP_KEY` (a free developer key) to add Adzuna to auto-search.
+There is nothing to install: the project has no npm dependencies. In Windows PowerShell, if `npm` is blocked by the script execution policy, use `npm.cmd` in place of `npm` in the commands below.
 
-Runs on Windows, macOS and Linux.
-
-## Try it with the example profile
+### Try it with the fictional example profile
 
 ```bash
 npm start -- --example
 ```
 
-Then open http://127.0.0.1:8090, or use `npm run open -- --example` to start the server and open the browser in one step. Example mode uses the fictional profile in `examples/` and an in-memory database, so nothing is saved. Auto-search is turned off in example mode, because it would score real jobs against a fictional resume.
+Open http://127.0.0.1:8090. Example mode uses `examples/resume.md` and `examples/preferences.json` with an in-memory database, so nothing is saved, and auto-search is disabled because it would score real jobs against a fictional resume. `npm run open -- --example` does the same and also opens your browser.
 
-## Use it for real
+### Use your own profile
 
-Everything personal lives in `data/`, which git ignores.
+Everything personal goes in `data/`, which git ignores. When `data/resume.md` is missing or empty, the app shows the example profile.
 
-1. Put your resume in `data/resume.md` (Markdown).
-2. Copy `examples/preferences.json` to `data/preferences.json` and edit it: tracks, remote or hybrid location, salary floor, dealbreakers and keywords. Two optional fields fine tune the results:
-   - `priorities`: plain sentences, most important first, such as "Fully remote" or "Small team". A job that matches an early priority scores up to 10 points higher, one that goes against a priority scores lower and the conflict is named in the gaps. Priorities never make up for missing required skills.
-   - `location.remoteOnly`: set to `true` to have auto-search drop any posting whose location does not say remote, anywhere, worldwide, distributed or work from home. Remotive jobs, locations that name only the country (such as "United States") and postings with no location are still scored. It is off by default.
-3. For auto-search, copy `examples/watchlist.starter.json` to `data/watchlist.json`. List the companies whose Greenhouse, Lever or Ashby boards you want watched (the board name is the part of the board's address after the domain, for example `anthropic` in `job-boards.greenhouse.io/anthropic` or `openai` in `jobs.ashbyhq.com/openai`) and the search terms for Remotive and Adzuna.
-4. Start the app:
+1. Put your resume in `data/resume.md` (Markdown), or paste it in the Resume tab and save.
+2. Copy the example preferences and edit them (tracks `ai` and `wordpress`, `location`, `salaryFloor`, `dealbreakers`, `keywords`, and optional `priorities`):
+
+   ```bash
+   cp examples/preferences.json data/preferences.json
+   ```
+
+   ```powershell
+   Copy-Item examples\preferences.json data\preferences.json
+   ```
+
+   `location` accepts `remote`, `remoteOnly`, `hybridNear` and `maxCommuteMiles`. With `remoteOnly: true`, auto-search drops postings whose location does not say remote, anywhere, worldwide, distributed or work from home; Remotive jobs, country-only locations and postings with no location are kept. A hybrid or on-site job outside the `hybridNear` area is filtered out of auto-search, and its analysis score is capped at 40.
+3. For auto-search, copy the starter watchlist and list Greenhouse, Lever or Ashby boards and search terms for Remotive and Adzuna:
+
+   ```bash
+   cp examples/watchlist.starter.json data/watchlist.json
+   ```
+
+   ```powershell
+   Copy-Item examples\watchlist.starter.json data\watchlist.json
+   ```
+
+4. Start the app (it reads `data/`):
 
    ```bash
    npm start
    ```
 
-   Or run `npm run open`, which starts the server when it is not already running and opens the app in your browser. On Windows, `tools\open-app.cmd` does the same and works from a double-click or a desktop shortcut.
+   `npm run open` starts the server if it is not running and opens the browser. On Windows, `tools\open-app.cmd` does the same from a double-click.
 
-The app only listens on 127.0.0.1, so other machines cannot reach it.
+### Auto-search from the command line
 
-### Auto-search from the command line, or every day
+Needs `data/resume.md` and `data/watchlist.json`, sends requests to the job boards, and needs Ollama for scoring.
 
 ```bash
 npm run search
 ```
 
-Each run scores up to 10 new matches with the local model (about 25 seconds each); the rest are scored on the next run. `npm run search -- --no-score` only fetches and filters.
+`npm run search -- --no-score` only fetches and filters. `npm run search -- --max-score=5` changes the number scored this run (default 10, from `SEARCH.maxScorePerRun` in `src/config.mjs`).
 
-Every source's limits are kept in the database and checked before each request: Remotive gets at most 4 fetches a day and never more than 2 a minute, and every source gets a polite pause between requests and a User-Agent naming the app. Results show "via Remotive" and "Jobs by Adzuna" with links to the original postings, as those sources ask.
+Optional daily run on Windows (creates a scheduled task named "Job Copilot daily search" that runs `tools\run-search.cmd` and appends to `data\search.log`; the app never creates it on its own):
 
-To run it once a day on Windows, create a scheduled task (run it yourself; the app never does):
-
-```bash
+```powershell
 tools\schedule-search.cmd 08:00
 ```
 
-Use `tools\schedule-search.cmd /print` to see the command first and `/remove` to delete the task. The output goes to `data\search.log`. On macOS or Linux, add a cron line instead:
+`tools\schedule-search.cmd /print` shows the `schtasks` command without creating anything, and `/remove` deletes the task. On macOS or Linux, add a cron line yourself, for example:
 
 ```bash
 0 8 * * * cd /path/to/job-copilot && node src/search.mjs >> data/search.log 2>&1
 ```
 
-## Evaluation
+### Evaluation
 
-Label 20 postings you have analyzed with your own fit (1 to 5) and whether you would apply. Copy `eval/labels.example.json` to `data/labels.json` and fill it in. Then:
+Copy `eval/labels.example.json` to `data/labels.json` and label analyzed jobs with your fit (1 to 5) and `apply` or `skip`. Then:
 
 ```bash
 npm run eval
 ```
 
-The report shows the share of jobs where the app's fit is within 1 point of yours, exact matches, apply or skip agreement (the app "applies" at a fit score of 70 or more), and the rank correlation between your fit and the app's score. To measure a prompt change, save the numbers first:
+The report shows the share within 1 point, exact matches, mean difference, apply or skip agreement (the app applies at a fit score of 70 or more) and Spearman rank correlation. Other flags: `--save=FILE`, `--compare=FILE`, `--rescore` (analyzes the labeled jobs again with the local model), `--threshold=N`, `--labels=FILE`, `--db=FILE`.
+
+### Other command line tools
 
 ```bash
-npm run eval -- --save=data/eval-before.json
+node src/analyze.mjs examples/postings/ai-engineer-lumenfield.md --example --no-save
 ```
-
-Change the prompt in `prompts/`, then analyze the labeled jobs again and compare:
 
 ```bash
-npm run eval -- --rescore --compare=data/eval-before.json
+node src/resume-review.mjs examples/resume-weak.md
 ```
 
-## How it is built
+Both need Ollama (or `--claude` with `ANTHROPIC_API_KEY`). Without `--no-save`, `analyze.mjs` stores the job and analysis in `data/job-copilot.sqlite`.
 
-```mermaid
-flowchart LR
-  page["Browser page<br/>public/"] -- "same-origin JSON" --> server["server.mjs<br/>127.0.0.1 only"]
-  server --> queue["Run queue"]
-  queue --> core["analyze, letter,<br/>resume review, search"]
-  core --> llm["runTask<br/>schema check, one retry"]
-  llm --> ollama["Ollama<br/>local model"]
-  llm -.-> claude["Claude<br/>optional"]
-  core --> checks["Checks in code<br/>against the resume"]
-  core --> db[("node:sqlite")]
-  core -. "rate limited" .-> boards["Greenhouse, Lever, Ashby,<br/>Remotive, Adzuna"]
-```
-
-More diagrams (request sequence, search pipeline, data model, trust boundaries) are in [docs/architecture.md](docs/architecture.md).
-
-- `server.mjs`: the local web app on `node:http`, with a same-origin check, JSON-only bodies with a size cap and a strict Content-Security-Policy. Model work runs in a background queue the page polls for progress.
-- `src/llm/`: Ollama with JSON-schema structured output (one retry that shows the model its mistakes, then the raw reply is shown) and an optional Claude client. Model names live in `src/config.mjs`; prompts live in `prompts/*.md`.
-- `src/analyze.mjs`, `src/letter.mjs`: analysis and cover letters, with every quote and claim checked in code against the resume.
-- `src/search.mjs`, `src/sources/`: auto-search, filters, duplicates and rate limits.
-- `src/db.mjs`: storage in the built-in `node:sqlite`.
-- `public/`: plain HTML, CSS and JavaScript with no build step. Page text is only ever set with `textContent`.
-- `test/`: `node:test` unit tests using recorded model replies and fictional data only. No test calls a live model or a job board.
-
-## Development
+### Test and check
 
 ```bash
 npm test
@@ -150,6 +183,52 @@ npm test
 npm run lint
 ```
 
-On Windows, `tools\check.cmd` runs the lint and the tests in one step and ends with `CHECK: PASS` or `CHECK: FAIL`.
+```powershell
+tools\check.cmd
+```
 
-More background, the method and the results are in [docs/writeup.md](docs/writeup.md).
+### Environment variables
+
+The app reads these from the process environment only; it does not load a `.env` file. Set them in the shell that starts the app:
+
+```bash
+export ANTHROPIC_API_KEY="your-key-here"
+export ADZUNA_APP_ID="your-app-id"
+export ADZUNA_APP_KEY="your-app-key"
+```
+
+```powershell
+$env:ANTHROPIC_API_KEY = "your-key-here"
+$env:ADZUNA_APP_ID = "your-app-id"
+$env:ADZUNA_APP_KEY = "your-app-key"
+```
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `ANTHROPIC_API_KEY` | No | unset (Claude off) | Enables Claude. The Resume tab then offers Claude, with name and contact lines removed first. For analysis and letters, also set that task's `provider` to `claude` in `TASKS` in `src/config.mjs`. Read in `src/llm/index.mjs`, `src/llm/claude.mjs`, `server.mjs`. |
+| `ADZUNA_APP_ID` | No, but needed with `ADZUNA_APP_KEY` | unset (Adzuna skipped) | Adzuna developer app id for auto-search. Read in `src/sources/adzuna.mjs`. |
+| `ADZUNA_APP_KEY` | No, but needed with `ADZUNA_APP_ID` | unset (Adzuna skipped) | Adzuna developer key. Never logged, because it is part of the request address. Read in `src/sources/adzuna.mjs`. |
+
+## Known limitations
+
+- `package.json` declares Node `>=24`, but the entry points start through `import.meta.main`, which Node added in v24.2.0. On 24.0 or 24.1, `npm start` would exit without starting the server.
+- The fit score has not been validated: no labeled evaluation results exist in the repository yet.
+- Letter claim checks only see the claims the model lists and numbers written as digits. An unlisted vague phrase is not caught, and edits to a letter re-run the style checks but not the claim checks.
+- Duplicates are matched on normalized company and title (`dedupeKey` in `src/db.mjs`), so the same title in two cities at one company becomes one job.
+- Keyword and dealbreaker filters match whole words and a trailing "s" only (`firstMatch` in `src/search.mjs`); no synonyms.
+- The `hybridNear` area is matched on its last part (for example "NY"); only `NY` has extra names (`NYC`, `New York`) in `src/analyze.mjs`.
+- Auto-search scores at most 10 new matches per run; the rest wait in the inbox unscored. Scoring stops early when Ollama is unreachable, the model is missing or a call times out.
+- Background runs and resume reviews live in memory and are lost when the server stops.
+- Host and port are fixed at 127.0.0.1:8090 in `server.mjs`; there is no setting to change them.
+- Claude for analysis, letters and search scoring is chosen only by editing `TASKS` in `src/config.mjs` (or `--claude` on the `analyze.mjs` CLI). Only the Resume tab offers a model choice in the page.
+- The resume editor opens `.docx`, `.txt` and `.md` files only. `.docx` reading keeps text, headings and bullets, and refuses encrypted, ZIP64 or unusual compression formats.
+- A pasted link from a site other than Greenhouse or Lever is fetched once as plain HTML with no JavaScript run; login pages and bot checks are refused with a request to paste the text. LinkedIn, Indeed and Glassdoor links are always refused.
+- The daily scheduled task helper is Windows only.
+- `npm run lint` is a syntax check (`node --check`), not a style linter.
+
+## Further docs
+
+- [docs/architecture.md](docs/architecture.md): components, request lifecycle, auto-search pipeline, data model, trust boundaries and configuration.
+- [docs/decisions.md](docs/decisions.md): design decisions and their trade-offs.
+- [docs/writeup.md](docs/writeup.md): problem, method, observations while building and limits.
+- [SPEC.md](SPEC.md): the project spec and milestones.

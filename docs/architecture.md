@@ -38,6 +38,7 @@ flowchart TB
   server -- "JSON schema<br/>structured output" --> ollama
   cli --> db
   cli --> ollama
+  cli -. "npm run search" .-> boards
   server -. "rate limited,<br/>logged in SQLite" .-> boards
   server -.-> remotive
   server -.-> adzuna
@@ -98,6 +99,43 @@ flowchart TB
   analyze & letter & search --> dbm
 ```
 
+## Entry points
+
+| Entry point | Command | Code | What it does |
+| --- | --- | --- | --- |
+| Web app | `npm start` (`-- --example` for the fictional profile and an in-memory database) | `server.mjs` | Opens the database, then listens on 127.0.0.1:8090 and serves `public/` and the HTTP API below |
+| Launcher | `npm run open`, or `tools\open-app.cmd` on Windows | `tools/open-app.mjs` | Calls `GET /api/health`; starts `server.mjs` if nothing answers, then opens the default browser |
+| Auto-search | `npm run search` (`--no-score`, `--max-score=N`) | `src/search.mjs` | Loads the profile and watchlist from `data/`, runs `runSearch`, prints the summary |
+| Daily search | `tools\schedule-search.cmd [HH:MM \| /print \| /remove]` | `tools/schedule-search.cmd`, `tools/run-search.cmd` | Creates or removes a Windows scheduled task that runs `node src\search.mjs` and appends to `data\search.log` |
+| Evaluation | `npm run eval` (`--save`, `--compare`, `--rescore`, `--threshold`, `--labels`, `--db`) | `eval/run.mjs` | Pairs labels from `data/labels.json` with the latest analyses and prints agreement metrics |
+| One analysis | `node src/analyze.mjs <posting.md> [--claude] [--example] [--no-save]` | `src/analyze.mjs` | Analyzes one posting file, prints it, and saves it as a job unless `--no-save` |
+| One resume review | `node src/resume-review.mjs <resume.md> [--claude]` | `src/resume-review.mjs` | Prints rule checks and model suggestions; saves nothing |
+| Check | `tools\check.cmd` | `tools/check.ps1`, `tools/lint.mjs` | Runs `npm run lint` (`node --check` on every `.mjs` file) and `npm test`, then prints `CHECK: PASS` or `CHECK: FAIL` |
+
+## HTTP API
+
+All routes are in the `ROUTES` table in `server.mjs`. `GET` routes also answer `HEAD`. Every other method must pass the same-origin check and send a JSON object body of at most 256 KB; unknown body fields are refused with 400.
+
+| Method | Path | Handler | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/health` | `health` | `{ ok, schemaVersion }`; the launcher uses it |
+| GET | `/api/profile` | `loadProfile` | Resume, preferences and whether they come from `data/` or `examples/` |
+| GET | `/api/ollama` | `ollamaStatus` | Whether Ollama is running and the model is pulled |
+| GET, POST | `/api/jobs` | `jobList`, `createJob` | List jobs with follow-ups; add a job from `{ text }` or `{ url }` |
+| GET | `/api/jobs/:id` | `jobDetail` | Job, latest analysis, application, latest letter and run states |
+| POST | `/api/jobs/:id/analyze` | `startAnalysis` | Queue an analysis |
+| PATCH | `/api/jobs/:id/application` | `updateApplication` | Status, applied date, follow-up date, notes |
+| POST | `/api/jobs/:id/letter` | `startLetter` | Queue a cover letter draft (needs an analysis) |
+| PATCH | `/api/letters/:id` | `saveLetterEdits` | Save edited text and confirmed flags |
+| GET | `/api/inbox` | `inbox` | New matches, search run, watchlist and source status |
+| POST | `/api/search` | `startSearch` | Queue an auto-search (needs `data/resume.md` and a watchlist) |
+| PATCH | `/api/jobs/:id/inbox` | `updateInbox` | Keep, dismiss or restore a match |
+| PUT | `/api/resume` | `saveResumeEdits` | Back up `data/resume.md` to `data/resume-history/`, then save |
+| GET, POST | `/api/resume/review` | `resumeRuns`, `startResumeReview` | Review run state and whether Claude is available; start a review |
+| POST | `/api/resume/revise` | `startResumeRevise` | Rewrite suggestions with the user's answers |
+
+Any other path under `/api/` is a 404; other paths are served from `public/` with a path traversal check and a fixed list of file types.
+
 ## How an analysis runs
 
 Model work takes 25 seconds to a few minutes on a local model, so the server answers at once with a run id and the page polls for progress. The model proposes; ordinary code then checks every quote against the resume before anything is saved.
@@ -132,7 +170,7 @@ sequenceDiagram
   A->>L: score task (same check and retry)
   L-->>A: fit score, requirements, quoted evidence
   A->>A: each quote must really be in the resume, or it is flagged
-  A->>A: hybrid or on-site outside the chosen area lowers the fit
+  A->>A: hybrid or on-site outside the hybridNear area caps the fit at 40
   A->>D: save analysis with the model name
   loop every few seconds
     P->>S: GET /api/jobs/42
@@ -154,7 +192,7 @@ flowchart TB
   seen -- yes --> drop1["Ignore"]
   seen -- no --> dup{"Same company<br/>and title already stored?"}
   dup -- yes --> merge["Record the extra source<br/>on the existing job"]
-  dup -- no --> filt{"Keywords, dealbreakers,<br/>hybrid area"}
+  dup -- no --> filt{"Dealbreakers, remoteOnly,<br/>hybrid area, keywords"}
   filt -- fails --> drop2["Count as filtered"]
   filt -- passes --> add["Add to New matches"]
   add --> score["Score up to 10 per run<br/>with the analysis pipeline"]
@@ -165,7 +203,7 @@ A failing source or posting is reported in the run summary and never stops the r
 
 ## Data model
 
-One SQLite file. Migrations are append only, and the schema version is the number of migrations that have run.
+One SQLite file, `data/job-copilot.sqlite` (`:memory:` in example mode). Migrations are append only, and the schema version is the number of migrations that have run (4 today, stored in `PRAGMA user_version` and reported by `GET /api/health`). The diagram shows the main columns; the tables also have `created_at`, `updated_at`, `found_at` or `first_seen_at` timestamps as defined in `MIGRATIONS` in `src/db.mjs`.
 
 ```mermaid
 erDiagram
@@ -196,6 +234,7 @@ erDiagram
     text model "which model produced it"
     text track "ai or wordpress"
     int fit_score "0 to 100"
+    text summary
     json fields_json
     json requirements_json "met, partly, missing with evidence"
     json gaps_json
@@ -236,10 +275,33 @@ erDiagram
 | Other machines on the network | Reading a private resume | Server binds to 127.0.0.1 and refuses any other `Host` header (`server.mjs`) |
 | Other websites open in the same browser | Cross-site requests that change data | Every write must be same-origin (`Sec-Fetch-Site`, `Origin` and port), JSON only, with a size cap (`server.mjs`) |
 | Text from job postings and model replies | Script injection in the page | Strict Content-Security-Policy, and page text is only set with `textContent` (`public/`) |
-| Links CG pastes | The server fetching internal addresses (SSRF) | DNS answers are checked and private, loopback and link-local ranges are refused, with size and time limits (`src/fetch-posting.mjs`) |
+| Links CG pastes | The server fetching internal addresses (SSRF) | DNS answers are checked at connect time and private, loopback, link-local and reserved ranges are refused; every redirect (at most 5) is checked again; 15 second and 2 MB limits (`checkUrl`, `safeLookup`, `httpGet` in `src/fetch-posting.mjs`) |
+| Links to forbidden sites | Automated access against a site's terms | LinkedIn, Indeed and Glassdoor hosts are refused before any request, including by redirect (`FORBIDDEN_SITE` in `src/fetch-posting.mjs`) |
+| Resume sent to Claude | Contact details leaving the computer | When a resume review or rewrite uses Claude, the name, emails, phone numbers, street addresses and the links in the contact lines are replaced first (`redactContact` in `src/resume-review.mjs`) |
 | Model replies | Malformed or invented output | JSON schema validation with one retry, then quotes, claims and numbers checked in code against the resume (`src/llm/`, `src/analyze.mjs`, `src/letter.mjs`, `src/resume-review.mjs`) |
 | Job sources | Breaking their terms or limits | Approved sources only, limits checked against a persistent request log, polite delays, named User-Agent (`src/search.mjs`, `src/config.mjs`) |
 | The repository | Leaking personal data | All personal files in `data/`, which git ignores; tests and screenshots use the fictional profile in `examples/` |
+
+## Configuration
+
+Settings live in `src/config.mjs`; there is no settings file in `data/` for them.
+
+| Setting | Value | Used for |
+| --- | --- | --- |
+| `OLLAMA` | `http://127.0.0.1:11434`, `qwen3.8:27b`, `num_ctx` 16384, 5 minute timeout | Local model |
+| `CLAUDE` | `claude-opus-5-5`, effort `medium`, `max_tokens` 16000, 5 minute timeout | Optional Claude |
+| `TASKS` | All five tasks (`extract`, `score`, `letter`, `resumeReview`, `resumeRevise`) default to `ollama`; `think` is on for score, letter and resume review | Provider and reasoning per task |
+| `LETTER_MAX_WORDS` | 350 | Letter length flag |
+| `RESUME` | 30000 characters max input, 30 words per bullet, 800 words total | Resume rule checks |
+| `SOURCES` | 1.5 s pause for Greenhouse, Lever and Ashby; Remotive 31 s pause, 4 a day, 2 a minute; Adzuna 2 s pause, 20 a day, 2 a minute, country `us` | Rate limits and polite delays |
+| `SEARCH` | 10 scored per run, 40 MB board limit, 60 s timeout | Auto-search |
+
+Environment variables are read from the process environment only (no `.env` file is loaded):
+
+| Variable | Read in | Effect |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` | `src/llm/index.mjs` (`claudeAvailable`), `src/llm/claude.mjs`, `server.mjs` | Allows Claude; without it a Claude task fails with "Claude is off" |
+| `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | `src/sources/adzuna.mjs` (`adzunaKeys`) | Both set: Adzuna searches are added to each run |
 
 ## Where to look in the code
 

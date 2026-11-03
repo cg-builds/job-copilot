@@ -4,7 +4,7 @@ Job Copilot is a private web app that runs on your own computer: it pulls postin
 
 ## Demo
 
-**2-minute walkthrough:** [Watch on Loom](TODO-LOOM-URL)
+<!-- Restore once the video exists: **2-minute walkthrough:** [Watch on Loom](TODO-LOOM-URL) -->
 
 All screenshots use the fictional example profile (Jordan Avery) and fictional companies from `examples/`.
 

@@ -2,9 +2,11 @@
 
 Job Copilot is a private web app that runs on your own computer: it pulls postings from job boards that allow automated access, scores your fit against your resume with a local model, drafts cover letters and tracks applications, so a job search never means handing your resume to a third party. Every quote, claim and number the model returns is checked against the resume by ordinary code and flagged when it does not match, and the whole app runs on Node.js built-ins with zero npm dependencies.
 
+<!-- Restore once the video exists:
 ## Demo
 
-<!-- Restore once the video exists: **2-minute walkthrough:** [Watch on Loom](TODO-LOOM-URL) -->
+**2-minute walkthrough:** [Watch on Loom](TODO-LOOM-URL)
+-->
 
 All screenshots use the fictional example profile (Jordan Avery) and fictional companies from `examples/`.
 

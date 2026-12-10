@@ -10,3 +10,14 @@ node_modules/
 *.sqlite-*
 *.db
 .DS_Store
+
+# Local AI tooling (kept on disk, not part of the project)
+.claude/
+.cursor/
+.taste-skill/
+.impeccable/
+.ai-memory.toml
+opencode.json
+AGENTS.md
+CLAUDE.md
+PRODUCT.md

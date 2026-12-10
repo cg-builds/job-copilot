@@ -406,7 +406,7 @@ export function lastFetch(db, source) {
 export function listInbox(db) {
   const rows = db
     .prepare(
-      `SELECT j.id, j.title, j.company, j.location, j.url, j.created_at, a.fit_score, a.track, a.summary,
+      `SELECT j.id, j.title, j.company, j.location, j.url, j.created_at, a.fit_score, a.track, a.summary, a.requirements_json,
               json_extract(a.fields_json, '$.remote') AS remote
        FROM jobs j
        LEFT JOIN analyses a ON a.id = (SELECT id FROM analyses WHERE job_id = j.id ORDER BY created_at DESC, id DESC LIMIT 1)
@@ -427,6 +427,8 @@ export function listInbox(db) {
     // 'remote', 'hybrid', 'onsite', or null when the posting does not say or it is not scored yet.
     remote: r.remote ?? null,
     summary: r.summary,
+    // Each requirement's name, kind and verdict, for the why line; the quotes stay on the job page.
+    requirements: r.requirements_json ? JSON.parse(r.requirements_json).map(({ requirement, kind, status }) => ({ requirement, kind, status })) : [],
     sources: sources.all(r.id).map((s) => ({ source: s.source, url: s.url })),
   }));
 }

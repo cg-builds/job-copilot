@@ -1,7 +1,7 @@
 // "New matches": jobs found by auto-search, best fit first. CG keeps a match (it joins the job list)
 // or dismisses it. Searches run in the background on the server; this view polls for progress.
 // Text is always added with textContent, never parsed as HTML.
-import { fitLegend, scoreBadge } from './jobs.js';
+import { scoreBadge } from './jobs.js';
 import { $, TRACK_NAMES, el, getJson, safeLink, sendJson } from './ui.js';
 
 const POLL_MS = 1000;
@@ -47,15 +47,25 @@ export async function showInbox() {
     return;
   }
   if (mine !== token || !location.hash.startsWith('#/inbox')) return;
-  // The search card comes first in the page (on a phone it sits above the list); on a wide screen
-  // it is the right column.
+  // The page head holds the title, the status line and "Search now". The search card comes first in
+  // the page (on a phone it sits below the list); on a wide screen it is the right column.
+  const { button, message } = searchControls(data);
   box.replaceChildren(
+    el('div', { className: 'page-head' }, el('div', {}, el('h2', { className: 'page-title', textContent: 'New matches' }), el('p', { className: 'page-status', textContent: inboxStatus(data) })), button, message),
     el('div', { className: 'inbox-layout' }, el('aside', { className: 'inbox-side' }, searchCard(data)), el('div', { className: 'inbox-main' }, matchesCard(data.jobs))),
   );
   if (isActive(data.run)) setTimeout(() => mine === token && showInbox(), POLL_MS);
 }
 
-function searchCard({ run, canSearch, needsProfile, watchlist, sources }) {
+// "2 new matches. Last search Dec 10, 12:11 AM."
+function inboxStatus({ jobs, run }) {
+  const n = jobs.length;
+  const found = n ? `${n} new ${n === 1 ? 'match' : 'matches'}.` : 'No new matches.';
+  if (isActive(run)) return `${found} Searching now.`;
+  return run?.finishedAt ? `${found} Last search ${when(run.finishedAt)}.` : found;
+}
+
+function searchControls({ run, canSearch }) {
   const message = el('p', { className: 'message', role: 'status', hidden: true });
   const button = el('button', { type: 'button', textContent: 'Search now', disabled: !canSearch || isActive(run) });
   button.addEventListener('click', async () => {
@@ -70,7 +80,10 @@ function searchCard({ run, canSearch, needsProfile, watchlist, sources }) {
       button.disabled = false;
     }
   });
+  return { button, message };
+}
 
+function searchCard({ run, needsProfile, watchlist, sources }) {
   const chips = (items) =>
     items.length ? el('ul', { className: 'chips' }, ...items.map((parts) => el('li', { className: 'chip' }, ...parts))) : el('p', { className: 'muted small', textContent: 'None' });
   const lastFetches = sources
@@ -83,7 +96,7 @@ function searchCard({ run, canSearch, needsProfile, watchlist, sources }) {
   return el(
     'section',
     { className: 'card search-card' },
-    el('div', { className: 'card-head' }, el('h2', { textContent: 'Search for new jobs' }), button),
+    el('h2', { textContent: 'Searches' }),
     needsProfile ? el('p', { className: 'banner warn', textContent: needsProfile }) : null,
     el(
       'details',
@@ -97,7 +110,6 @@ function searchCard({ run, canSearch, needsProfile, watchlist, sources }) {
     watchlist.problems.length ? el('ul', { className: 'problems' }, ...watchlist.problems.map((p) => el('li', { textContent: p }))) : null,
     el('p', { className: 'small muted fetched', textContent: `Last fetched: ${lastFetches}. Each search scores up to 10 new matches with the local model; the rest are scored next time.` }),
     runView(run),
-    message,
   );
 }
 
@@ -198,17 +210,15 @@ function matchesCard(jobs) {
     return el(
       'section',
       { className: 'card' },
-      el('h2', { textContent: 'New matches' }),
-      el('p', { className: 'muted', textContent: 'No new matches. Run a search, or come back after the daily search.' }),
+      el('p', { className: 'muted', textContent: 'Nothing new yet. Run a search, or come back after the daily search.' }),
     );
   }
   render();
   return el(
     'section',
-    { className: 'card' },
-    el('div', { className: 'card-head' }, el('h2', {}, 'New matches ', el('span', { className: 'count', textContent: String(jobs.length) }))),
+    { className: 'card', ariaLabel: 'New matches' },
     toolbar,
-    el('div', { className: 'list-status' }, status, fitLegend()),
+    el('div', { className: 'list-status' }, status),
     list,
     empty,
     el('div', { className: 'actions' }, more),
@@ -217,10 +227,27 @@ function matchesCard(jobs) {
 
 // Explanations are cut to two lines; "more" opens the ones that were really cut.
 function fitSummaries(list) {
-  for (const p of list.querySelectorAll('.summary-text')) {
+  for (const p of list.querySelectorAll('.summary-text:not(.folded)')) {
     const toggle = p.nextElementSibling;
     if (toggle?.classList.contains('more-toggle')) toggle.hidden = !p.classList.contains('open') && p.scrollHeight <= p.clientHeight + 1;
   }
+}
+
+// "Covers PHP and MySQL, REST APIs; gap: automated testing": up to two met requirements marked
+// in yellow and the first missing one in pink, required ones first. Null when nothing is scored.
+function whyLine(requirements) {
+  const rank = (r) => (r.kind === 'required' ? 0 : 1);
+  const pick = (status) => requirements.filter((r) => r.status === status).sort((a, b) => rank(a) - rank(b));
+  const met = pick('met').slice(0, 2);
+  const gap = pick('missing')[0];
+  if (!met.length && !gap) return null;
+  const mark = (r, tone) => el('mark', { className: `hl ${tone}`, textContent: r.requirement });
+  return el(
+    'p',
+    { className: 'why' },
+    ...(met.length ? ['Covers ', ...joinNodes(met.map((r) => mark(r, 'yes')), ', ')] : []),
+    ...(gap ? [met.length ? '; gap: ' : 'Gap: ', mark(gap, 'no')] : []),
+  );
 }
 
 function matchItem(job) {
@@ -243,12 +270,19 @@ function matchItem(job) {
   };
   let summary = el('p', { className: 'muted', textContent: 'Not scored yet. Open it to analyze now, or the next search scores it.' });
   let toggle = null;
+  const why = whyLine(job.requirements ?? []);
   if (job.summary) {
-    summary = el('p', { className: 'summary-text', id: `summary-${job.id}`, textContent: job.summary });
-    toggle = el('button', { type: 'button', className: 'link more-toggle', textContent: 'more', hidden: true, ariaExpanded: 'false' });
+    summary = el('p', { className: why ? 'summary-text folded' : 'summary-text', id: `summary-${job.id}`, textContent: job.summary, hidden: Boolean(why) });
+    toggle = el('button', { type: 'button', className: 'link more-toggle', textContent: 'more', hidden: !why, ariaExpanded: 'false' });
     toggle.setAttribute('aria-controls', summary.id);
     toggle.addEventListener('click', () => {
-      const open = summary.classList.toggle('open');
+      let open;
+      if (why) {
+        summary.hidden = !summary.hidden;
+        open = !summary.hidden;
+      } else {
+        open = summary.classList.toggle('open');
+      }
       toggle.textContent = open ? 'less' : 'more';
       toggle.ariaExpanded = String(open);
     });
@@ -260,6 +294,7 @@ function matchItem(job) {
       { className: 'match-body' },
       el('a', { href: `#/job/${job.id}`, className: 'match-title', textContent: job.title || `Job #${job.id}` }),
       meta ? el('div', { className: 'muted', textContent: meta }) : null,
+      why,
       summary,
       toggle,
       el('p', { className: 'small muted' }, 'Found ', ...joinNodes(job.sources.map(credit), ', '), '.'),

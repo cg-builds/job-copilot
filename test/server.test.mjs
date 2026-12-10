@@ -95,7 +95,7 @@ test('the home page is served with safety headers', async () => {
 test('the script and stylesheet are served with the right types', async () => {
   assert.match((await get('/app.js')).headers['content-type'], /^text\/javascript/);
   assert.match((await get('/styles.css')).headers['content-type'], /^text\/css/);
-  assert.equal((await get('/fonts/geist-latin-wght-normal.woff2')).headers['content-type'], 'font/woff2');
+  assert.equal((await get('/fonts/archivo-latin-wght-normal.woff2')).headers['content-type'], 'font/woff2');
 });
 
 test('health reports the schema version', async () => {

@@ -76,10 +76,20 @@ export function fitBand(score) {
   return FIT_BANDS.find((b) => score >= b.min);
 }
 
+// A highlighter stroke as long as the score, with the number at its end, so the length and the
+// figure always agree.
 export function scoreBadge(score) {
   if (score === null || score === undefined) return el('span', { className: 'score none', textContent: 'Not analyzed' });
   const { band, name } = fitBand(score);
-  return el('span', { className: `score ${band}`, textContent: String(score), title: `${name} fit: ${score} out of 100` });
+  const stroke = el('span', { className: 'stroke', ariaHidden: 'true' });
+  stroke.style.setProperty('--fit', `${Math.max(0, Math.min(100, score))}%`);
+  return el(
+    'span',
+    { className: `score ${band}`, title: `${name} fit: ${score} out of 100` },
+    el('span', { className: 'track' }, stroke),
+    el('span', { className: 'figure', textContent: String(score) }),
+    el('span', { className: 'band', textContent: name }),
+  );
 }
 
 // The key to the scale, with each swatch drawn the way the scores are.
@@ -151,7 +161,12 @@ export async function showJobs() {
 
   message.hidden = jobs.length > 0;
   message.replaceChildren('No jobs yet. ', el('a', { href: '#/add', textContent: 'Add one' }), ' by pasting a posting or a link.');
-  $('jobs-count').textContent = jobs.length ? String(jobs.length) : '';
+  // The page's status line: what needs doing first, then how much there is.
+  const tracked = jobs.filter((j) => j.application).length;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  $('jobs-status').textContent = jobs.length
+    ? [due.length ? `${plural(due.length, 'follow-up', 'follow-ups')} due.` : '', `${plural(jobs.length, 'job', 'jobs')}, ${tracked} tracked.`].filter(Boolean).join(' ')
+    : '';
   const table = $('jobs-table');
   table.hidden = jobs.length === 0;
   // Columns that are empty on every row are left out.
@@ -418,7 +433,7 @@ function listOr(items, empty, toItem = (t) => el('li', { textContent: t })) {
   return items.length ? el('ul', {}, ...items.map(toItem)) : el('p', { className: 'muted', textContent: empty });
 }
 
-// The side panel: the score on the shared scale, a bar at its true length, and the key facts.
+// The side panel: the score as a stroke at its true length on the shared scale, and the key facts.
 function renderFit(box, a) {
   box.hidden = !a;
   if (!a) return box.replaceChildren();
@@ -427,14 +442,11 @@ function renderFit(box, a) {
     el('dt', { textContent: term }),
     el('dd', { className: value ? '' : 'not-stated', textContent: value ?? 'Not stated' }),
   ];
-  const { band, name } = fitBand(a.fitScore);
-  const fill = el('span', { className: band });
-  fill.style.width = `${Math.max(0, Math.min(100, a.fitScore))}%`;
+  const { name } = fitBand(a.fitScore);
   box.replaceChildren(
     el('h2', { textContent: 'Fit' }),
-    el('div', { className: 'fit-figure' }, scoreBadge(a.fitScore), el('span', { className: 'fit-band', textContent: `${name} fit` }), el('span', { className: 'muted', textContent: 'of 100' })),
-    el('div', { className: 'meter', role: 'img', ariaLabel: `${a.fitScore} out of 100` }, fill),
-    fitLegend(),
+    el('div', { className: 'fit-figure' }, scoreBadge(a.fitScore)),
+    el('p', { className: 'fit-caption' }, el('span', { className: 'fit-band', textContent: `${name} fit` }), el('span', { className: 'muted', textContent: ' of 100' })),
     el(
       'dl',
       { className: 'facts' },
@@ -453,7 +465,8 @@ function requirementItem(r) {
     { className: `req ${r.status}` },
     el('span', { className: `pill ${r.status}`, textContent: REQUIREMENT_NAMES[r.status] ?? r.status }),
     el('strong', { textContent: r.requirement }),
-    r.evidence ? el('blockquote', { className: r.evidenceFound ? 'quote' : 'quote not-found', textContent: r.evidence }) : null,
+    // The quote's text sits in its own span so the highlighter pass wraps line by line.
+    r.evidence ? el('blockquote', { className: r.evidenceFound ? 'quote' : 'quote not-found' }, el('span', { className: 'pass', textContent: r.evidence })) : null,
     r.evidence && !r.evidenceFound ? el('p', { className: 'warn-text small', textContent: 'This quote was not found in the resume.' }) : null,
     r.note ? el('p', { className: 'muted', textContent: r.note }) : null,
   );

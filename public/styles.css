@@ -1,10 +1,12 @@
-/* Job Copilot, "Achromatic ledger": the chrome is ink and grey; the one hue (blue) marks fit
-   scores, the screen's main data. Status pills (Met, Partly, Missing) use pale pairs.
-   Type: Geist, self-hosted, at 12 / 14 / 16 / 24 / 32. */
+/* Job Copilot, "Marked": a printed posting gone over with highlighters. Sheets are printer white
+   on a desk grey, type is toner black, and the ballpoint blue rail holds the navigation. The
+   three highlighters carry meaning and nothing else, always beside a word: yellow for met and
+   strong fit, orange for partly and fair, pink for missing. A fit score is a stroke as long as
+   the score. Type: Archivo, self-hosted, at 12 / 14 / 16 / 24 / 40. */
 
 @font-face {
-  font-family: "Geist";
-  src: url("/fonts/geist-latin-wght-normal.woff2") format("woff2");
+  font-family: "Archivo";
+  src: url("/fonts/archivo-latin-wght-normal.woff2") format("woff2");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -12,93 +14,104 @@
 
 :root {
   color-scheme: light dark;
-  --ground: #f8f8f8;
+  --ground: #f4f4f2;
   --surface: #ffffff;
-  --raised: #f2f2f2;
-  --active: #ebebeb;
-  --border: #e6e6e6;
-  --rule: #f0f0f0;
-  --control: #d4d4d4;
-  --text: #0a0a0a;
-  --muted: #5f5f5f;
-  --faint: #6b6b6b; /* placeholders: 5.3:1 on white */
+  --raised: #efefec;
+  --active: #e7e7e3;
+  --border: #e2e2de;
+  --rule: #ededea;
+  --control: #c9c9c4;
+  --text: #141414;
+  --muted: #55554f;
+  --faint: #6b6b66; /* placeholders: 5.3:1 on white */
   --primary: #141414;
   --on-primary: #ffffff;
-  --secondary: #ebebeb;
+  --secondary: #e9e9e5;
 
-  /* The fit scale: one hue at three strengths, the same on every screen. */
-  --fit-strong-bg: #1d5fbf;
-  --fit-strong-ink: #ffffff;
-  --fit-fair-bg: #e3ecfa;
-  --fit-fair-ink: #1d4f9e;
-  --fit-weak-bg: #ebebeb;
-  --fit-weak-ink: #3d3d3d;
-  --fit-strong-bar: #1d5fbf;
-  --fit-fair-bar: #7fa3dc;
-  --fit-weak-bar: #9a9a9a;
+  /* The ballpoint: the rail, focus, and anything that is CG's own action or note. */
+  --pen: #2340c4;
+  --rail: #2340c4;
+  --rail-ink: #ffffff;
+  --rail-muted: #d7deff;
+  --rail-current: #ffffff;
 
-  --pill-positive-bg: #dcfae5;
-  --pill-positive-ink: #04250e;
-  --pill-negative-bg: #ffedea;
-  --pill-negative-ink: #831c1e;
-  --pill-warning-bg: #fffbeb;
-  --pill-warning-ink: #92400e;
-  --notice-border: #fde68a;
-  --warning: #92400e;
-  --negative: #b3261e;
-  --positive: #247b50;
+  /* The highlighters. Strokes and marked words carry toner black on top. */
+  --hl-yes: #ffe94d;
+  --hl-part: #ffc46b;
+  --hl-no: #ff8dbf;
+  --hl-weak: #dcdcd6;
+  --hl-ink: #141414;
+  /* Softer passes for long evidence text, so it stays easy to read. */
+  --hl-yes-soft: #fff4a3;
+  --hl-part-soft: #ffe2b5;
+  --hl-no-soft: #ffd6e8;
 
-  --radius-card: 8px;
-  --radius-control: 6px;
+  --notice-bg: #fff4d1;
+  --notice-ink: #6b4500;
+  --notice-border: #f2d58a;
+  --error-bg: #ffe3ef;
+  --error-ink: #8a1546;
+  --ok-bg: #fff6b8;
+  --ok-ink: #3d3800;
+  --warning: #8a5300;
+
+  --radius-card: 4px;
+  --radius-control: 4px;
+  --radius-mark: 2px 7px 3px 6px;
   --gap: 24px;
   --pad: 24px;
   --control-height: 36px;
+  --rail-width: 232px;
 
-  --font: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font: "Archivo", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --fs-small: 12px;
   --fs-body: 14px;
   --fs-section: 16px;
   --fs-title: 24px;
-  --fs-figure: 32px;
+  --fs-figure: 40px;
   --measure: 70ch;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Dark: carbon paper. The same highlighters, a little dimmer. */
 @media (prefers-color-scheme: dark) {
   :root {
-    --ground: #0b0b0b;
-    --surface: #151515;
-    --raised: #1d1d1d;
-    --active: #262626;
-    --border: #262626;
-    --rule: #202020;
-    --control: #3d3d3d;
-    --text: #f2f2f2;
-    --muted: #b0b0b0;
-    --faint: #949494;
-    --primary: #f2f2f2;
-    --on-primary: #0b0b0b;
-    --secondary: #262626;
+    --ground: #111216;
+    --surface: #191a1f;
+    --raised: #222329;
+    --active: #2a2b32;
+    --border: #2a2b32;
+    --rule: #222329;
+    --control: #464852;
+    --text: #ededea;
+    --muted: #b0b2ba;
+    --faint: #9294a0;
+    --primary: #ededea;
+    --on-primary: #111216;
+    --secondary: #2a2b32;
 
-    --fit-strong-bg: #6f9fe8;
-    --fit-strong-ink: #0b0b0b;
-    --fit-fair-bg: #26406a;
-    --fit-fair-ink: #d3e2fa;
-    --fit-weak-bg: #333333;
-    --fit-weak-ink: #c8c8c8;
-    --fit-strong-bar: #6f9fe8;
-    --fit-fair-bar: #3f6aa8;
-    --fit-weak-bar: #6b6b6b;
+    --pen: #8ea2ff;
+    --rail: #1c2d8a;
+    --rail-ink: #ffffff;
+    --rail-muted: #c9d2ff;
+    --rail-current: #ededea;
 
-    --pill-positive-bg: #172a1d;
-    --pill-positive-ink: #5fd394;
-    --pill-negative-bg: #2c1a20;
-    --pill-negative-ink: #f28b9b;
-    --pill-warning-bg: #2b2313;
-    --pill-warning-ink: #e8b86a;
-    --notice-border: #4a3a17;
-    --warning: #e8b86a;
-    --negative: #f28b9b;
-    --positive: #5fd394;
+    --hl-yes: #e6d23a;
+    --hl-part: #e8a957;
+    --hl-no: #e77aa9;
+    --hl-weak: #4a4c55;
+    --hl-yes-soft: #cbb933;
+    --hl-part-soft: #cc9450;
+    --hl-no-soft: #c86d96;
+
+    --notice-bg: #2c2412;
+    --notice-ink: #f0c873;
+    --notice-border: #4d3d17;
+    --error-bg: #33172a;
+    --error-ink: #f59ac2;
+    --ok-bg: #2d2a10;
+    --ok-ink: #eee08a;
+    --warning: #f0c873;
   }
 }
 
@@ -112,19 +125,30 @@
 
 body {
   margin: 0;
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  min-height: 100vh;
   background: var(--ground);
   color: var(--text);
   font-family: var(--font);
   font-size: var(--fs-body);
   line-height: 20px;
   -webkit-font-smoothing: antialiased;
+  caret-color: var(--pen);
+  scrollbar-color: var(--control) transparent;
+  accent-color: var(--pen);
+}
+
+::selection {
+  background: var(--hl-yes);
+  color: var(--hl-ink);
 }
 
 h1,
 h2,
 h3 {
   margin: 0;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: -0.01em;
 }
 
@@ -143,7 +167,7 @@ a:hover {
 }
 
 :focus-visible {
-  outline: 2px solid var(--fit-strong-bar);
+  outline: 2px solid var(--pen);
   outline-offset: 2px;
 }
 
@@ -163,65 +187,94 @@ time,
   font-variant-numeric: tabular-nums;
 }
 
-/* ---- Top bar: wordmark, four links, a status only when something is wrong ---- */
+/* ---- The rail: wordmark, five links, a status only when something is wrong ---- */
 
-.top {
+.rail {
+  position: sticky;
+  top: 0;
+  height: 100vh;
   display: flex;
-  align-items: center;
-  gap: 8px 32px;
-  /* The wordmark lines up with the content column below (1200 wide, centred). */
-  padding: 0 max(var(--pad), calc((100% - 1200px) / 2 + var(--pad)));
-  min-height: 56px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  flex-direction: column;
+  gap: 4px;
+  padding: 28px 16px 20px;
+  background: var(--rail);
+  color: var(--rail-ink);
 }
 
-.top h1 {
-  font-size: var(--fs-section);
-  font-weight: 700;
+.rail h1 {
+  margin: 0 12px 28px;
+  font-size: var(--fs-title);
+  line-height: 28px;
+  font-weight: 800;
   letter-spacing: -0.02em;
   white-space: nowrap;
 }
 
-.top h1 a {
+.rail h1 a {
   text-decoration: none;
+}
+
+/* The one stroke the chrome gets: a highlighter pass under the name. */
+.rail .mark {
+  text-decoration: underline 6px var(--hl-yes);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
 }
 
 .nav {
   display: flex;
-  gap: 4px;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .nav a {
-  padding: 6px 10px;
+  padding: 9px 12px;
   border-radius: var(--radius-control);
-  color: var(--muted);
+  color: var(--rail-muted);
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
 }
 
 .nav a:hover {
-  color: var(--text);
+  color: var(--rail-ink);
+  background: rgb(255 255 255 / 0.1);
 }
 
 .nav a.current {
-  color: var(--text);
-  background: var(--active);
-  font-weight: 500;
+  color: var(--rail);
+  background: var(--rail-current);
+  font-weight: 700;
+}
+
+.rail :focus-visible {
+  outline-color: var(--hl-yes);
 }
 
 .status {
-  margin-left: auto;
-  color: var(--pill-negative-ink);
+  margin: 16px 12px 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--error-bg);
+  color: var(--error-ink);
   font-size: var(--fs-small);
+  line-height: 16px;
 }
 
-/* ---- Canvas: 1200 wide, 24px gutters, so 1152 of content = 768 + 24 + 360 ---- */
+.rail-foot {
+  margin: auto 12px 0;
+  color: var(--rail-muted);
+  font-size: var(--fs-small);
+  line-height: 16px;
+}
+
+/* ---- Canvas: up to 1200 wide beside the rail, so 1152 of content = 768 + 24 + 360 ---- */
 
 main {
-  max-width: 1200px;
+  width: 100%;
+  max-width: 1248px;
   margin: 0 auto;
-  padding: 32px var(--pad) 64px;
+  padding: 32px 48px 64px;
 }
 
 .card {
@@ -257,6 +310,32 @@ main {
   margin: 0;
 }
 
+/* Page head on Jobs and New matches: the title, one status line, the page's action. */
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+  flex-wrap: wrap;
+  margin-bottom: var(--gap);
+}
+
+.page-title {
+  font-size: var(--fs-title);
+  line-height: 28px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.page-status {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.page-head .message {
+  flex-basis: 100%;
+}
+
 .count {
   color: var(--muted);
   font-weight: 400;
@@ -280,20 +359,20 @@ main {
 
 .banner.warn,
 .problems {
-  background: var(--pill-warning-bg);
-  color: var(--pill-warning-ink);
+  background: var(--notice-bg);
+  color: var(--notice-ink);
   border: 1px solid var(--notice-border);
 }
 
 .banner.error,
 .message.error {
-  background: var(--pill-negative-bg);
-  color: var(--pill-negative-ink);
+  background: var(--error-bg);
+  color: var(--error-ink);
 }
 
 .message.ok {
-  background: var(--pill-positive-bg);
-  color: var(--pill-positive-ink);
+  background: var(--ok-bg);
+  color: var(--ok-ink);
 }
 
 .problems {
@@ -334,12 +413,12 @@ button,
   color: var(--on-primary);
   cursor: pointer;
   text-decoration: none;
-  transition: opacity 0.12s ease, transform 0.08s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
 }
 
 button:hover,
 .button:hover {
-  opacity: 0.88;
+  background: color-mix(in srgb, var(--primary) 84%, var(--surface));
 }
 
 button:active,
@@ -354,10 +433,20 @@ button.secondary,
   color: var(--text);
 }
 
+button.secondary:hover,
+.button.secondary:hover {
+  background: var(--active);
+}
+
 button.ghost {
   background: var(--surface);
   border-color: var(--control);
   color: var(--text);
+}
+
+button.ghost:hover {
+  background: var(--raised);
+  border-color: var(--muted);
 }
 
 button.link {
@@ -374,7 +463,7 @@ button.link {
 
 button.link:hover {
   color: var(--text);
-  opacity: 1;
+  background: none;
 }
 
 button:disabled {
@@ -393,6 +482,12 @@ label {
   display: block;
   font-weight: 500;
   margin: 16px 0 8px;
+}
+
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--muted);
 }
 
 input,
@@ -438,7 +533,7 @@ summary {
 progress {
   width: 100%;
   height: 6px;
-  accent-color: var(--fit-strong-bar);
+  accent-color: var(--pen);
 }
 
 .progress-card h2,
@@ -466,39 +561,100 @@ progress {
 
 /* ---- Fit score: one scale everywhere ---- */
 
+/* A stroke as long as the score on a fixed track, with the figure at the end. The track's
+   baseline shows where 100 would reach, so lengths compare across rows and screens. */
 .score {
+  --track: 120px;
+  --stroke-h: 16px;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 36px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--radius-control);
-  font-weight: 600;
+  gap: 8px;
   flex: none;
   white-space: nowrap;
+  font-weight: 700;
 }
 
 .score.high {
-  background: var(--fit-strong-bg);
-  color: var(--fit-strong-ink);
+  --stroke: var(--hl-yes);
 }
 
 .score.mid {
-  background: var(--fit-fair-bg);
-  color: var(--fit-fair-ink);
+  --stroke: var(--hl-part);
 }
 
 .score.low {
-  background: var(--fit-weak-bg);
-  color: var(--fit-weak-ink);
+  --stroke: var(--hl-weak);
+}
+
+.score .track {
+  position: relative;
+  width: var(--track);
+  height: var(--stroke-h);
+  flex: none;
+}
+
+/* The unmarked rest of the track, so the stroke reads against where 100 would reach. */
+.score .track::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 1px;
+  border-radius: var(--radius-mark);
+  background: var(--raised);
+  transform: skewX(-10deg);
+}
+
+.score .stroke {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 1px;
+  width: var(--fit);
+  border-radius: var(--radius-mark);
+  background: var(--stroke);
+  transform: skewX(-10deg);
+  transform-origin: left bottom;
+  animation: draw-stroke 0.7s var(--ease-out);
+}
+
+.score .figure {
+  min-width: 2ch;
+  font-size: var(--fs-section);
+  line-height: 20px;
+}
+
+.score .band {
+  min-width: 6ch;
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: 500;
+}
+
+.fit-panel .score .band {
+  display: none;
 }
 
 .score.none {
+  display: inline-block;
   font-weight: 400;
   font-size: var(--fs-small);
+  line-height: 16px;
   color: var(--muted);
-  border: 1px dashed var(--control);
+  white-space: normal;
+}
+
+@keyframes draw-stroke {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .score .stroke {
+    animation: none;
+  }
 }
 
 .fit-legend {
@@ -521,15 +677,12 @@ progress {
 }
 
 .fit-legend .score {
-  min-width: 12px;
-  height: 12px;
-  padding: 0;
-  border-radius: 3px;
-  border: 1px solid color-mix(in srgb, currentColor 50%, transparent);
-}
-
-.fit-legend .score.high {
-  border-color: var(--fit-strong-bg);
+  display: inline-block;
+  width: 20px;
+  height: 10px;
+  border-radius: var(--radius-mark);
+  background: var(--stroke);
+  transform: skewX(-10deg);
 }
 
 /* ---- Job list ---- */
@@ -551,6 +704,10 @@ progress {
 
 .follow-ups li:first-child {
   border-top: 0;
+}
+
+.card.due {
+  border-color: var(--notice-border);
 }
 
 .follow-ups .when {
@@ -589,7 +746,7 @@ progress {
 
 .jobs th:first-child,
 .jobs td:first-child {
-  width: 64px;
+  width: 232px;
   padding-left: 0;
 }
 
@@ -610,6 +767,10 @@ progress {
 }
 
 .jobs tbody tr:hover td {
+  background: var(--raised);
+}
+
+.jobs tbody tr:focus-within td {
   background: var(--raised);
 }
 
@@ -733,6 +894,11 @@ progress {
   min-height: 56px;
 }
 
+/* CG's own notes are written in ballpoint. */
+.tracker textarea {
+  color: var(--pen);
+}
+
 .job-side .actions {
   margin-top: 12px;
 }
@@ -748,43 +914,31 @@ progress {
 }
 
 .fit-panel .fit-figure .score {
-  height: 48px;
-  min-width: 64px;
-  padding: 0 12px;
+  --stroke-h: 34px;
+  display: flex;
+  width: 100%;
+  gap: 12px;
+}
+
+.fit-panel .fit-figure .score .track {
+  flex: 1;
+  width: auto;
+}
+
+.fit-panel .fit-figure .score .figure {
   font-size: var(--fs-figure);
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  line-height: 40px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.fit-panel .fit-caption {
+  margin: 6px 0 10px;
 }
 
 .fit-panel .fit-band {
   font-size: var(--fs-section);
-  font-weight: 500;
-}
-
-.meter {
-  position: relative;
-  height: 6px;
-  margin: 12px 0 8px;
-  border-radius: 3px;
-  background: var(--raised);
-  overflow: hidden;
-}
-
-.meter span {
-  display: block;
-  height: 100%;
-}
-
-.meter .high {
-  background: var(--fit-strong-bar);
-}
-
-.meter .mid {
-  background: var(--fit-fair-bar);
-}
-
-.meter .low {
-  background: var(--fit-weak-bar);
+  font-weight: 600;
 }
 
 .facts {
@@ -868,6 +1022,7 @@ progress {
   grid-column: 1;
   grid-row: 1 / span 4;
   align-self: start;
+  justify-self: start;
 }
 
 .req strong {
@@ -887,45 +1042,74 @@ progress {
   quotes: "\201C" "\201D";
 }
 
-.quote::before {
+/* The resume line gets a highlighter pass in its verdict's colour, one band per line. */
+.req.met .quote .pass,
+.req.partly .quote .pass {
+  --band: var(--hl-yes-soft);
+  padding: 1px 3px;
+  border-radius: var(--radius-mark);
+  background: var(--band);
+  color: var(--hl-ink);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.req.partly .quote .pass {
+  --band: var(--hl-part-soft);
+}
+
+.quote::before,
+.quote .pass::before {
   content: open-quote;
 }
 
-.quote::after {
+.quote::after,
+.quote .pass::after {
   content: close-quote;
 }
 
-.quote.not-found {
-  color: var(--muted);
+/* Where the text has its own pass, the marks move inside it. */
+.quote:has(> .pass)::before,
+.quote:has(> .pass)::after {
+  content: none;
 }
 
+.req .quote.not-found,
+.quote.not-found {
+  color: var(--muted);
+  background: none;
+  text-decoration: underline 1px dashed var(--control);
+  text-underline-offset: 4px;
+}
+
+/* A word marked with its highlighter. */
 .pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 22px;
   padding: 0 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-mark);
   font-size: var(--fs-small);
-  font-weight: 500;
+  font-weight: 600;
   white-space: nowrap;
   flex: none;
   background: var(--raised);
 }
 
 .pill.met {
-  background: var(--pill-positive-bg);
-  color: var(--pill-positive-ink);
+  background: var(--hl-yes);
+  color: var(--hl-ink);
 }
 
 .pill.partly {
-  background: var(--pill-warning-bg);
-  color: var(--pill-warning-ink);
+  background: var(--hl-part);
+  color: var(--hl-ink);
 }
 
 .pill.missing {
-  background: var(--pill-negative-bg);
-  color: var(--pill-negative-ink);
+  background: var(--hl-no);
+  color: var(--hl-ink);
 }
 
 .analysis ul.gaps {
@@ -994,9 +1178,17 @@ ul.flags {
 }
 
 .flag.style::before {
-  content: "! ";
-  color: var(--warning);
-  font-weight: 700;
+  content: "Style";
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  margin-right: 8px;
+  padding: 0 8px;
+  border-radius: var(--radius-mark);
+  background: var(--hl-part);
+  color: var(--hl-ink);
+  font-size: var(--fs-small);
+  font-weight: 600;
 }
 
 .flag .quote,
@@ -1005,8 +1197,8 @@ ul.flags {
 }
 
 .flag.confirmed .pill {
-  background: var(--pill-positive-bg);
-  color: var(--pill-positive-ink);
+  background: var(--hl-yes);
+  color: var(--hl-ink);
 }
 
 .flag label.confirm {
@@ -1081,7 +1273,7 @@ ul.matches {
 
 .match {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) auto;
+  grid-template-columns: 216px minmax(0, 1fr) auto;
   gap: 0 12px;
   padding: 16px 0;
   border-top: 1px solid var(--rule);
@@ -1092,7 +1284,7 @@ ul.matches {
 }
 
 .match-score {
-  padding-top: 0;
+  padding-top: 2px;
 }
 
 .match > .message {
@@ -1127,8 +1319,26 @@ ul.matches {
   overflow: hidden;
 }
 
-.match .summary-text.open {
+.match .summary-text.open,
+.match .summary-text.folded {
   display: block;
+}
+
+/* The why line: the met requirements and the first gap, marked the way the job page marks them. */
+.why mark.hl {
+  padding: 1px 2px;
+  border-radius: var(--radius-mark);
+  color: var(--hl-ink);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.why mark.yes {
+  background: var(--hl-yes-soft);
+}
+
+.why mark.no {
+  background: var(--hl-no-soft);
 }
 
 .match .actions {
@@ -1168,7 +1378,7 @@ ul.matches {
 }
 
 .chip .muted {
-  font-size: 11px;
+  font-size: var(--fs-small);
 }
 
 .watch h3 {
@@ -1180,10 +1390,6 @@ ul.matches {
 
 .watch > summary {
   margin-top: 16px;
-}
-
-.search-card .card-head {
-  margin-bottom: 4px;
 }
 
 .search-summary {
@@ -1203,38 +1409,43 @@ ul.matches {
 
 /* ---- Profile ---- */
 
-#view-profile {
-  display: grid;
-  grid-template-columns: 360px minmax(0, 1fr);
-  gap: var(--gap);
-  align-items: start;
-}
-
+/* Preferences run across the top, one column per setting; the resume reads below at its own measure. */
 .prefs {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-auto-flow: column;
+  grid-template-rows: auto 1fr;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px var(--gap);
   margin: 0;
 }
 
 .prefs dt {
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
   color: var(--muted);
   font-size: var(--fs-small);
-  padding-top: 12px;
-  border-top: 1px solid var(--rule);
-}
-
-.prefs dt:first-child {
-  border-top: 0;
-  padding-top: 0;
 }
 
 .prefs dd {
-  margin: 2px 0 12px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 960px) {
+  .prefs {
+    grid-auto-flow: row;
+    grid-template-rows: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .prefs dd {
+    margin-bottom: 8px;
+  }
 }
 
 .resume {
   max-width: var(--measure);
-  font-size: 15px;
+  font-size: var(--fs-section);
   line-height: 24px;
 }
 
@@ -1251,7 +1462,7 @@ ul.matches {
 
 .resume h5,
 .resume h6 {
-  font-size: 15px;
+  font-size: var(--fs-section);
   margin: 16px 0 4px;
 }
 
@@ -1283,10 +1494,11 @@ ul.matches {
   max-width: 880px;
 }
 
-/* Tailoring is about fit, so it borrows the fit hue. */
+/* Tailoring is CG's own choice, so it is written in ballpoint. */
 .pill.for-job {
-  background: var(--fit-fair-bg);
-  color: var(--fit-fair-ink);
+  background: none;
+  color: var(--pen);
+  box-shadow: inset 0 0 0 1px var(--pen);
 }
 
 .resume-layout {
@@ -1375,8 +1587,10 @@ ol.suggestions {
 
 .suggestion .question {
   margin-top: 4px;
-  padding: 0 0 4px 12px;
-  border-left: 2px solid var(--notice-border);
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  background: var(--notice-bg);
+  color: var(--notice-ink);
 }
 
 .suggestion .flags {
@@ -1463,9 +1677,9 @@ ol.changes del {
 
 ol.changes ins {
   text-decoration: none;
-  background: var(--pill-positive-bg);
-  color: var(--pill-positive-ink);
-  border-radius: 4px;
+  background: var(--hl-yes-soft);
+  color: var(--text);
+  border-radius: var(--radius-mark);
   padding: 2px 6px;
   margin-left: -6px;
 }
@@ -1480,11 +1694,20 @@ ol.changes ins {
 
 /* ---- Tablet and phone ---- */
 
+@media (max-width: 1100px) {
+  :root {
+    --rail-width: 200px;
+  }
+
+  main {
+    padding: 28px 28px 56px;
+  }
+}
+
 @media (max-width: 960px) {
   .job-layout,
   .inbox-layout,
-  .resume-layout,
-  #view-profile {
+  .resume-layout {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1504,6 +1727,11 @@ ol.changes ins {
     max-height: none;
   }
 
+  /* Today first: the matches come before the search panel. */
+  .inbox-main {
+    order: -1;
+  }
+
   .tracker .tracker-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -1519,28 +1747,49 @@ ol.changes ins {
     --gap: 16px;
   }
 
-  .top {
-    flex-wrap: wrap;
-    padding-top: 10px;
-    padding-bottom: 6px;
+  body {
+    display: block;
+  }
+
+  .rail {
+    position: static;
+    height: auto;
+    padding: 14px var(--pad) 6px;
+  }
+
+  .rail h1 {
+    margin: 0 0 8px;
+    font-size: var(--fs-section);
   }
 
   .nav {
-    width: 100%;
-    margin: 0 -10px;
+    flex-direction: row;
+    gap: 2px;
+    margin: 0 -8px;
+    padding-bottom: 8px;
     overflow-x: auto;
+    scrollbar-width: none;
   }
 
   .nav a {
-    padding: 10px;
+    padding: 10px 8px;
+  }
+
+  .follow-ups .when {
+    display: block;
+    min-width: 0;
+  }
+
+  .rail-foot {
+    display: none;
   }
 
   main {
-    padding-top: 16px;
+    padding: 16px var(--pad) 48px;
   }
 
   .job-title {
-    font-size: 20px;
+    font-size: var(--fs-title);
     line-height: 28px;
   }
 
@@ -1582,7 +1831,7 @@ ol.changes ins {
 
   .jobs tr {
     display: grid;
-    grid-template-columns: 48px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px 12px;
     padding: 14px 0;
     border-bottom: 1px solid var(--rule);
@@ -1598,12 +1847,8 @@ ol.changes ins {
   }
 
   .jobs td:first-child {
-    grid-row: 1 / span 4;
     width: auto;
-  }
-
-  .jobs td:not(:first-child) {
-    grid-column: 2;
+    margin-bottom: 4px;
   }
 
   .jobs td[data-label]:not(:empty)::before {
@@ -1626,11 +1871,19 @@ ol.changes ins {
   }
 
   .match {
-    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px 0;
   }
 
   .match .actions {
-    grid-column: 2;
+    grid-column: 1;
+  }
+
+  .score {
+    --track: 96px;
+  }
+
+  .match .actions {
     flex-direction: row;
     margin-top: 10px;
   }

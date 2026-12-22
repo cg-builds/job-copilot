@@ -1,8 +1,14 @@
 # Job Copilot
 
+**See it and try the demo:** [cg-builds.com/tools/job-copilot](https://cg-builds.com/tools/job-copilot/)
+
 Job Copilot is a private web app that runs on your own computer: it pulls postings from job boards that allow automated access, scores your fit against your resume with a local model, drafts cover letters and tracks applications, so a job search never means handing your resume to a third party. Every quote, claim and number the model returns is checked against the resume by ordinary code and flagged when it does not match, and the whole app runs on Node.js built-ins with zero npm dependencies.
 
 ## Demo
+
+<a href="docs/media/job-copilot-reel.mp4"><img src="docs/media/job-copilot-reel-cover.png" width="270" alt="Job Copilot 30-second reel"></a>
+
+**30-second reel:** [docs/media/job-copilot-reel.mp4](docs/media/job-copilot-reel.mp4) (1080x1920, captions, no sound). The cursor, zoom and captions are added over real screenshots of the live demo at cg-builds.com, with its made-up job seeker.
 
 [![Job Copilot explainer: new matches, a fit analysis with resume quotes, a cover letter with a flagged claim, the tracker and the resume review](docs/media/job-copilot-explainer-preview.webp)](docs/media/job-copilot-explainer.mp4)
 

@@ -16,9 +16,10 @@ import {
   openDb,
   saveApplication,
   schemaVersion,
+  unscoredInbox,
 } from '../src/db.mjs';
 
-const TABLES = ['analyses', 'applications', 'job_sources', 'jobs', 'letters', 'source_fetches', 'sources_seen'];
+const TABLES = ['analyses', 'applications', 'discovered_boards', 'job_sources', 'jobs', 'letters', 'screenings', 'source_fetches', 'sources_seen'];
 
 function tableNames(db) {
   return db
@@ -197,4 +198,24 @@ test('a follow-up is due on or after its date unless the job is closed', () => {
   assert.equal(isFollowUpDue({ status: 'rejected', followUpOn: '2026-10-01' }, today), false);
   assert.equal(isFollowUpDue({ status: 'withdrawn', followUpOn: '2026-10-01' }, today), false);
   assert.equal(isFollowUpDue(null, today), false);
+});
+
+test('unscoredInbox returns the newest unscored inbox jobs first', () => {
+  const db = openDb(':memory:');
+  const add = (createdAt, inbox = 'new') =>
+    Number(db.prepare('INSERT INTO jobs (description, inbox_status, created_at) VALUES (?, ?, ?)').run('Fictional posting', inbox, createdAt).lastInsertRowid);
+  const old = add('2026-01-01T00:00:00Z');
+  const newest = add('2026-01-03T00:00:00Z');
+  const middle = add('2026-01-02T00:00:00Z');
+  const sameTimeLater = add('2026-01-03T00:00:00Z');
+  add('2026-01-04T00:00:00Z', 'kept');
+  assert.deepEqual(unscoredInbox(db, 10), [sameTimeLater, newest, middle, old]);
+  assert.deepEqual(unscoredInbox(db, 2), [sameTimeLater, newest], 'the limit keeps the newest');
+});
+
+test('Y Combinator is an allowed job source', () => {
+  const db = openDb(':memory:');
+  const jobId = addJob(db);
+  db.prepare("INSERT INTO job_sources (job_id, source, external_id) VALUES (?, 'ycombinator', '9001')").run(jobId);
+  assert.throws(() => db.prepare("INSERT INTO job_sources (job_id, source) VALUES (?, 'workatastartup')").run(jobId), /CHECK/);
 });

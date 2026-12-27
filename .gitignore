@@ -22,3 +22,13 @@ AGENTS.md
 CLAUDE.md
 PRODUCT.md
 DESIGN.md
+
+# Server deploy: build output, caches, local data and logs
+node_modules/
+dist/
+__pycache__/
+.venv/
+*.sqlite
+logs/
+*.log
+docker-compose.yml

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { addJob, openDb, saveAnalysis } from './db.mjs';
 import { claudeAvailable, loadPrompt, runTask } from './llm/index.mjs';
+import { firstMatch, titleMatch } from './match.mjs';
 import { DEFAULT_EXAMPLES_DIR, loadProfile } from './profile.mjs';
 
 // About 4,000 tokens: enough for any real posting once boilerplate is gone.
@@ -163,6 +164,38 @@ function applyAreaRule(fields, preferences, fitScore, gaps, checks) {
   return { fitScore: Math.min(fitScore, OUT_OF_AREA_MAX_SCORE), gaps: [`${kind} job outside ${hybridArea(preferences)}`, ...gaps] };
 }
 
+// The score leans mainly on the job title (preferences.targetTitles), not on tool names in the
+// posting. A title that matches a target lands between 50 and 100, with the model's score deciding
+// where; any other title is capped below every match. An excluded title (Senior, Staff...) is capped
+// lower still. With no target titles set, only the excluded-title cap applies.
+export const TITLE_MISS_MAX_SCORE = 45;
+export const EXCLUDED_TITLE_MAX_SCORE = 20;
+
+export function applyTitleRule(title, preferences, fitScore, gaps) {
+  const excluded = firstMatch(title ?? '', preferences.excludeTitles ?? []);
+  if (excluded) return { fitScore: Math.min(fitScore, EXCLUDED_TITLE_MAX_SCORE), gaps: [`Job title says "${excluded}", which you skip`, ...gaps] };
+  const targets = preferences.targetTitles ?? [];
+  if (!targets.length) return { fitScore, gaps };
+  if (titleMatch(title, targets)) return { fitScore: Math.round(50 + fitScore / 2), gaps };
+  return { fitScore: Math.min(fitScore, TITLE_MISS_MAX_SCORE), gaps: ['Job title is not one of your target roles', ...gaps] };
+}
+
+// A posting whose stated top pay is under preferences.salaryFloor is capped and says so first.
+// Hourly pay counts as 2,080 hours a year. A range that reaches the floor ($92K to $140K with a
+// $100K floor) is not capped.
+export const BELOW_FLOOR_MAX_SCORE = 40;
+const HOURS_A_YEAR = 2080;
+
+export function applySalaryRule(fields, preferences, fitScore, gaps) {
+  const floor = preferences.salaryFloor;
+  const top = fields.salary_max ?? fields.salary_min;
+  if (!floor || top == null || !fields.salary_period) return { fitScore, gaps };
+  const yearly = fields.salary_period === 'hour' ? top * HOURS_A_YEAR : top;
+  if (yearly >= floor) return { fitScore, gaps };
+  const k = (n) => `$${Math.round(n / 1000)}K`;
+  return { fitScore: Math.min(fitScore, BELOW_FLOOR_MAX_SCORE), gaps: [`Pay tops out at ${k(yearly)} a year, under your ${k(floor)} floor`, ...gaps] };
+}
+
 // Salary must come from a sentence that is really in the posting; otherwise it is dropped.
 function checkSalary(fields, postingText, checks) {
   const salary = { ...fields };
@@ -247,12 +280,14 @@ export async function analyzePosting({ posting, profile, provider, fetch, onProg
 
   const requirements = checkEvidence(score.data.requirements, profile.resume, checks);
   const area = applyAreaRule(fields, profile.preferences, score.data.fit_score, score.data.gaps.map(plain), checks);
+  const pay = applySalaryRule(fields, profile.preferences, area.fitScore, area.gaps);
+  const title = applyTitleRule(fields.title, profile.preferences, pay.fitScore, pay.gaps);
   return {
     fields,
     track: fields.track,
-    fitScore: area.fitScore,
+    fitScore: title.fitScore,
     summary: plain(score.data.summary),
-    gaps: area.gaps,
+    gaps: title.gaps,
     requirements,
     checks,
     trimmed: { removed: trimmed.removed, truncated: trimmed.truncated },

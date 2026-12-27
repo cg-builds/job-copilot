@@ -18,7 +18,7 @@ const STAGES = {
   extract: 'Step 1 of 2: reading the posting',
   score: 'Step 2 of 2: scoring your fit against the resume',
 };
-const SOURCE_NAMES = { paste: 'pasted text', link: 'a link', greenhouse: 'Greenhouse', lever: 'Lever', ashby: 'Ashby', remotive: 'Remotive', adzuna: 'Adzuna' };
+const SOURCE_NAMES = { paste: 'pasted text', link: 'a link', greenhouse: 'Greenhouse', lever: 'Lever', ashby: 'Ashby', ycombinator: 'Y Combinator', remotive: 'Remotive', himalayas: 'Himalayas', jobicy: 'Jobicy', remoteok: 'Remote OK', adzuna: 'Adzuna', linkedin: 'LinkedIn alert', indeed: 'Indeed alert' };
 const POLL_MS = 1000;
 const SLOW_SECONDS = 90;
 
@@ -50,12 +50,14 @@ function seconds(fromIso) {
 export async function checkModel() {
   const box = $('model-status');
   try {
-    const s = await getJson('/api/ollama');
+    const s = await getJson('api/ollama');
     if (s.running && s.modelInstalled) {
-      box.hidden = true;
+      // Working, but perhaps not on the desktop PC: say what is used instead.
+      box.textContent = s.notice ?? '';
+      box.hidden = !s.notice;
       return s;
     }
-    box.textContent = `${s.message} Jobs can still be added; analysis needs the local model.`;
+    box.textContent = `${s.message} Jobs can still be added; analysis needs a model.`;
     box.hidden = false;
     return s;
   } catch (err) {
@@ -134,7 +136,7 @@ export async function showJobs() {
   const message = $('jobs-message');
   let data;
   try {
-    data = await getJson('/api/jobs');
+    data = await getJson('api/jobs');
   } catch (err) {
     message.textContent = `Could not load the jobs: ${err.message}`;
     message.hidden = false;
@@ -180,7 +182,13 @@ export async function showJobs() {
         'tr',
         { className: j.followUpDue ? 'is-due' : '' },
         el('td', {}, scoreBadge(j.fitScore)),
-        el('td', {}, el('a', { href: `#/job/${j.id}`, textContent: jobTitle(j) }), meta ? el('div', { className: 'muted meta', textContent: meta }) : null),
+        el(
+          'td',
+          {},
+          el('a', { href: `#/job/${j.id}`, textContent: jobTitle(j) }),
+          j.verdict ? el('span', { className: `verdict ${j.verdict}`, textContent: SCREEN_VERDICTS[j.verdict] ?? j.verdict }) : null,
+          meta ? el('div', { className: 'muted meta', textContent: meta }) : null,
+        ),
         el('td', { className: j.application ? 'col-status' : 'col-status muted', textContent: j.application ? STATUS_NAMES[j.application.status] : 'Not tracked' }),
         el('td', { className: 'col-follow follow', textContent: followUpText(j.application, now) }),
         el('td', { textContent: shortDate(j.createdAt) }),
@@ -223,12 +231,12 @@ async function onAdd(event) {
   button.disabled = true;
   say(url ? 'Fetching the posting (up to 15 seconds)...' : 'Saving the posting...');
   try {
-    const { job, existing } = await sendJson('POST', '/api/jobs', url ? { url } : { text });
+    const { job, existing } = await sendJson('POST', 'api/jobs', url ? { url } : { text });
     if (existing) {
       notice = 'This posting was already in your list, so it was opened instead of being added again.';
     } else {
       try {
-        await sendJson('POST', `/api/jobs/${job.id}/analyze`, {});
+        await sendJson('POST', `api/jobs/${job.id}/analyze`, {});
       } catch (err) {
         notice = `The job was saved, but the analysis did not start: ${err.message}`;
       }
@@ -252,7 +260,7 @@ export async function showJob(id) {
   box.replaceChildren(el('p', { className: 'muted', textContent: 'Loading...' }));
   let data;
   try {
-    data = await getJson(`/api/jobs/${id}`);
+    data = await getJson(`api/jobs/${id}`);
   } catch (err) {
     if (token === viewToken) {
       box.replaceChildren(el('p', { className: 'banner error', textContent: err.status === 404 ? 'There is no job with that number.' : `Could not load the job: ${err.message}` }));
@@ -276,7 +284,7 @@ export async function showJob(id) {
   // The side panel comes first in the page, so on a phone the score and the tracker lead; on a
   // wide screen it sits in the right column and stays in view.
   page.side = el('aside', { className: 'job-side' }, page.fit, trackerCard(id, data.application));
-  page.main = el('div', { className: 'job-main' }, page.run, page.analysis, page.posting);
+  page.main = el('div', { className: 'job-main' }, screeningCard(data.screening), page.run, page.analysis, page.posting);
   const note = notice ? el('p', { className: 'banner', textContent: notice }) : null;
   notice = null;
   box.replaceChildren(...[note, page.header, el('div', { className: 'job-layout' }, page.side, page.main)].filter(Boolean));
@@ -310,7 +318,7 @@ function update(page, data) {
 
 // Reloads the job after starting a run, and follows it while anything is queued or running.
 async function refresh(page) {
-  const data = await getJson(`/api/jobs/${page.id}`);
+  const data = await getJson(`api/jobs/${page.id}`);
   if (page.token !== viewToken) return;
   update(page, data);
   if (anyActive(data)) follow(page);
@@ -323,7 +331,7 @@ function follow(page) {
     if (page.token !== viewToken) return;
     let data;
     try {
-      data = await getJson(`/api/jobs/${page.id}`);
+      data = await getJson(`api/jobs/${page.id}`);
     } catch {
       if (page.token !== viewToken) return;
       page.run.replaceChildren(
@@ -348,7 +356,7 @@ function follow(page) {
 async function startAnalysis(page, button) {
   button.disabled = true;
   try {
-    await sendJson('POST', `/api/jobs/${page.id}/analyze`, {});
+    await sendJson('POST', `api/jobs/${page.id}/analyze`, {});
     await refresh(page);
   } catch (err) {
     button.disabled = false;
@@ -369,8 +377,8 @@ function renderHeader(box, { job, analysis }) {
   const sources = job.sources.map((s) => SOURCE_NAMES[s.source] ?? s.source).join(', ');
   // Credits the sources ask for, linked to the posting on their site.
   const credits = job.sources
-    .filter((s) => s.url && (s.source === 'remotive' || s.source === 'adzuna'))
-    .flatMap((s) => (s.source === 'remotive' ? [' Listed via ', safeLink(s.url, 'Remotive'), '.'] : [' Listed on Adzuna (', safeLink(s.url, 'Jobs by Adzuna'), ').']));
+    .filter((s) => s.url && ['remotive', 'adzuna', 'himalayas', 'jobicy', 'remoteok'].includes(s.source))
+    .flatMap((s) => (s.source === 'adzuna' ? [' Listed on Adzuna (', safeLink(s.url, 'Jobs by Adzuna'), ').'] : [' Listed via ', safeLink(s.url, SOURCE_NAMES[s.source]), '.']));
   box.replaceChildren(
     el('h2', { className: 'job-title', textContent: jobTitle(job, analysis) }),
     el('p', { className: 'company', hidden: !(company || location), textContent: [company, location].filter(Boolean).join(' · ') }),
@@ -569,7 +577,7 @@ function trackerCard(jobId, application) {
     event.preventDefault();
     button.disabled = true;
     try {
-      await sendJson('PATCH', `/api/jobs/${jobId}/application`, {
+      await sendJson('PATCH', `api/jobs/${jobId}/application`, {
         status: status.value,
         appliedOn: appliedOn.value || null,
         followUpOn: followUpOn.value || null,
@@ -596,3 +604,43 @@ function postingCard(job) {
     el('details', {}, el('summary', { textContent: 'Posting text as stored' }), el('pre', { className: 'posting', textContent: job.description })),
   );
 }
+
+const SCREEN_VERDICTS = { meets_all: 'Meets all', one_gap: 'One gap', drop: 'Screened out' };
+const EXCLUDE_LABELS = {
+  coding_main: 'Coding or SQL is the main daily work',
+  clearance: 'Needs a security clearance',
+  license: 'Needs a professional license',
+  location: 'On-site or hybrid away from home',
+  travel: 'Travel over 10%',
+  seniority: 'Senior, Staff, Principal or Lead title',
+  onsite_away: 'Workplace line says on-site or hybrid, away from home',
+};
+
+// The reading screen with its quotes: hard excludes, each duty (done with the resume line, or new),
+// wish-list items missed, and anything the app could not confirm.
+function screeningCard(s) {
+  if (!s) return null;
+  const quote = (text) => (text ? el('blockquote', { className: 'small muted', textContent: text }) : null);
+  const list = (items) => el('ul', { className: 'screen-list' }, ...items);
+  return el(
+    'section',
+    { className: 'card screening-card', ariaLabel: 'Screening' },
+    el('h2', {}, 'Screening ', el('span', { className: `verdict ${s.verdict}`, textContent: SCREEN_VERDICTS[s.verdict] ?? s.verdict })),
+    el('p', { textContent: s.reason }),
+    s.excludes.length ? el('h3', { textContent: 'Hard excludes' }) : null,
+    s.excludes.length ? list(s.excludes.map((e) => el('li', {}, EXCLUDE_LABELS[e.rule] ?? e.rule, quote(e.quote)))) : null,
+    s.duties.length ? el('h3', { textContent: 'Duties' }) : null,
+    s.duties.length
+      ? list(
+          s.duties.map((d) =>
+            el('li', {}, el('mark', { className: `hl ${d.status === 'done' ? 'yes' : 'no'}`, textContent: d.duty }), d.status === 'done' ? ' (done)' : ' (new)', quote(d.postingQuote), d.resumeQuote ? el('p', { className: 'small', textContent: `Your resume: ${d.resumeQuote}` }) : null),
+          ),
+        )
+      : null,
+    s.wishlist.length ? el('h3', { textContent: 'Wish list missed' }) : null,
+    s.wishlist.length ? list(s.wishlist.map((w) => el('li', {}, w.item, quote(w.quote)))) : null,
+    s.checks.length ? el('details', { className: 'small muted' }, el('summary', { textContent: 'What the app could not confirm' }), list(s.checks.map((c) => el('li', { textContent: c })))) : null,
+    el('p', { className: 'small muted', textContent: s.model === 'code' ? 'Checked in code before any model read it.' : s.model.startsWith('saved ') ? 'A saved reply: the demo makes no model call for screening.' : `Read by ${s.model}.` }),
+  );
+}
+

@@ -123,6 +123,85 @@ const MIGRATIONS = [
   ALTER TABLE job_sources_new RENAME TO job_sources;
   CREATE INDEX job_sources_by_job ON job_sources (job_id);
   `,
+  `
+  -- LinkedIn and Indeed job alert emails join the sources. The CHECK changes, so job_sources is rebuilt again.
+  CREATE TABLE job_sources_new (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+    source TEXT NOT NULL
+      CHECK (source IN ('paste', 'link', 'greenhouse', 'lever', 'ashby', 'remotive', 'adzuna', 'linkedin', 'indeed')),
+    external_id TEXT,
+    url TEXT,
+    found_at TEXT NOT NULL DEFAULT ${NOW},
+    UNIQUE (source, external_id)
+  );
+  INSERT INTO job_sources_new SELECT id, job_id, source, external_id, url, found_at FROM job_sources;
+  DROP TABLE job_sources;
+  ALTER TABLE job_sources_new RENAME TO job_sources;
+  CREATE INDEX job_sources_by_job ON job_sources (job_id);
+  `,
+  `
+  -- Y Combinator's public job board joins the sources. The CHECK changes, so job_sources is rebuilt again.
+  CREATE TABLE job_sources_new (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+    source TEXT NOT NULL
+      CHECK (source IN ('paste', 'link', 'greenhouse', 'lever', 'ashby', 'ycombinator', 'remotive', 'adzuna', 'linkedin', 'indeed')),
+    external_id TEXT,
+    url TEXT,
+    found_at TEXT NOT NULL DEFAULT ${NOW},
+    UNIQUE (source, external_id)
+  );
+  INSERT INTO job_sources_new SELECT id, job_id, source, external_id, url, found_at FROM job_sources;
+  DROP TABLE job_sources;
+  ALTER TABLE job_sources_new RENAME TO job_sources;
+  CREATE INDEX job_sources_by_job ON job_sources (job_id);
+  `,
+  `
+  -- Cross-company job APIs join the sources (job_sources rebuilt for the CHECK again); boards found
+  -- in postings' apply links are kept for later searches; and screening by reading gets a table.
+  CREATE TABLE job_sources_new (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+    source TEXT NOT NULL
+      CHECK (source IN ('paste', 'link', 'greenhouse', 'lever', 'ashby', 'ycombinator', 'remotive', 'adzuna', 'linkedin', 'indeed', 'himalayas', 'jobicy', 'remoteok')),
+    external_id TEXT,
+    url TEXT,
+    found_at TEXT NOT NULL DEFAULT ${NOW},
+    UNIQUE (source, external_id)
+  );
+  INSERT INTO job_sources_new SELECT id, job_id, source, external_id, url, found_at FROM job_sources;
+  DROP TABLE job_sources;
+  ALTER TABLE job_sources_new RENAME TO job_sources;
+  CREATE INDEX job_sources_by_job ON job_sources (job_id);
+
+  CREATE TABLE IF NOT EXISTS discovered_boards (
+    source TEXT NOT NULL CHECK (source IN ('greenhouse', 'lever', 'ashby')),
+    board TEXT NOT NULL,
+    name TEXT,
+    origin TEXT NOT NULL,
+    found_at TEXT NOT NULL DEFAULT ${NOW},
+    last_match_at TEXT,
+    dropped_at TEXT,
+    dropped_reason TEXT,
+    PRIMARY KEY (source, board)
+  );
+
+  CREATE TABLE IF NOT EXISTS screenings (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+    model TEXT NOT NULL,
+    verdict TEXT NOT NULL CHECK (verdict IN ('meets_all', 'one_gap', 'drop')),
+    model_verdict TEXT CHECK (model_verdict IN ('meets_all', 'one_gap', 'drop')),
+    excludes_json TEXT NOT NULL CHECK (json_valid(excludes_json)),
+    duties_json TEXT NOT NULL CHECK (json_valid(duties_json)),
+    wishlist_json TEXT NOT NULL CHECK (json_valid(wishlist_json)),
+    reason TEXT NOT NULL DEFAULT '',
+    checks_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(checks_json)),
+    created_at TEXT NOT NULL DEFAULT ${NOW}
+  );
+  CREATE INDEX IF NOT EXISTS screenings_by_job ON screenings (job_id);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -304,7 +383,8 @@ export function listJobs(db, { today }) {
     .prepare(
       `SELECT j.id, j.title, j.company, j.location, j.url, j.created_at, substr(j.description, 1, 400) AS start,
               a.fit_score, a.track, a.created_at AS analyzed_at,
-              ap.status, ap.applied_on, ap.follow_up_on, ap.notes, ap.updated_at
+              ap.status, ap.applied_on, ap.follow_up_on, ap.notes, ap.updated_at,
+              (SELECT verdict FROM screenings WHERE job_id = j.id ORDER BY id DESC LIMIT 1) AS verdict
        FROM jobs j
        LEFT JOIN analyses a ON a.id = (SELECT id FROM analyses WHERE job_id = j.id ORDER BY created_at DESC, id DESC LIMIT 1)
        LEFT JOIN applications ap ON ap.job_id = j.id
@@ -325,6 +405,8 @@ export function listJobs(db, { today }) {
       fitScore: r.fit_score,
       track: r.track,
       analyzedAt: r.analyzed_at,
+      // The latest reading-screen verdict (meets_all, one_gap or drop), or null when never screened.
+      verdict: r.verdict ?? null,
       application,
       followUpDue: isFollowUpDue(application, today),
     };
@@ -382,8 +464,25 @@ export function addJobSource(db, jobId, { source, externalId = null, url = null 
 }
 
 // Returns true the first time a source's posting is seen, false every time after.
+export function wasSeen(db, source, externalId) {
+  return Boolean(db.prepare('SELECT 1 FROM sources_seen WHERE source = ? AND external_id = ?').get(source, String(externalId)));
+}
+
 export function markSeen(db, source, externalId) {
   return db.prepare('INSERT OR IGNORE INTO sources_seen (source, external_id) VALUES (?, ?)').run(source, String(externalId)).changes > 0;
+}
+
+// Forgets the seen postings that never became a job (they were filtered out), so the next search
+// checks them again with the current preferences. Returns how many were forgotten.
+export function forgetFilteredSeen(db) {
+  return Number(
+    db
+      .prepare(
+        `DELETE FROM sources_seen WHERE NOT EXISTS
+           (SELECT 1 FROM job_sources js WHERE js.source = sources_seen.source AND js.external_id = sources_seen.external_id)`,
+      )
+      .run().changes,
+  );
 }
 
 // Times are stored like 2026-10-20T08:15:00Z so they compare as text.
@@ -408,9 +507,11 @@ export function listInbox(db) {
     .prepare(
       `SELECT j.id, j.title, j.company, j.location, j.url, j.created_at, a.fit_score, a.track, a.summary, a.requirements_json,
               json_extract(a.fields_json, '$.remote') AS remote
+              , s.verdict, s.duties_json, s.wishlist_json, s.excludes_json
        FROM jobs j
        LEFT JOIN analyses a ON a.id = (SELECT id FROM analyses WHERE job_id = j.id ORDER BY created_at DESC, id DESC LIMIT 1)
-       WHERE j.inbox_status = 'new'
+       LEFT JOIN screenings s ON s.id = (SELECT id FROM screenings WHERE job_id = j.id ORDER BY id DESC LIMIT 1)
+       WHERE j.inbox_status = 'new' AND (s.verdict IS NULL OR s.verdict != 'drop')
        ORDER BY a.fit_score IS NULL, a.fit_score DESC, j.created_at DESC, j.id DESC`,
     )
     .all();
@@ -430,18 +531,43 @@ export function listInbox(db) {
     // Each requirement's name, kind and verdict, for the why line; the quotes stay on the job page.
     requirements: r.requirements_json ? JSON.parse(r.requirements_json).map(({ requirement, kind, status }) => ({ requirement, kind, status })) : [],
     sources: sources.all(r.id).map((s) => ({ source: s.source, url: s.url })),
+    // The reading screen: verdict, duties done and new, wish-list items missed. null until screened.
+    screening: r.verdict
+      ? (() => {
+          const duties = JSON.parse(r.duties_json);
+          return {
+            verdict: r.verdict,
+            done: duties.filter((d) => d.status === 'done').map((d) => d.duty),
+            new: duties.filter((d) => d.status === 'new').map((d) => d.duty),
+            wishlist: JSON.parse(r.wishlist_json).map((w) => w.item),
+          };
+        })()
+      : null,
   }));
 }
 
-// Inbox jobs with no analysis yet, oldest first, for the next scoring batch.
-export function unscoredInbox(db, limit) {
+// Inbox jobs with no analysis yet, newest first, so a search scores what it just found before older leftovers.
+// With first(title), jobs whose title passes it come before all others, still newest first in each group.
+export function unscoredInbox(db, limit, first = null) {
+  const rows = db
+    .prepare(
+      `SELECT id, title FROM jobs j WHERE inbox_status = 'new' AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.job_id = j.id)
+         AND COALESCE((SELECT verdict FROM screenings s WHERE s.job_id = j.id ORDER BY id DESC LIMIT 1), '') != 'drop'
+       ORDER BY created_at DESC, id DESC${first ? '' : ' LIMIT ?'}`,
+    )
+    .all(...(first ? [] : [limit]));
+  const ordered = first ? [...rows.filter((r) => first(r.title)), ...rows.filter((r) => !first(r.title))] : rows;
+  return ordered.slice(0, limit).map((r) => r.id);
+}
+
+// Unscored inbox jobs with their titles and locations, oldest first.
+export function unscoredInboxJobs(db) {
   return db
     .prepare(
-      `SELECT id FROM jobs j WHERE inbox_status = 'new' AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.job_id = j.id)
-       ORDER BY created_at, id LIMIT ?`,
+      `SELECT id, title, location FROM jobs j WHERE inbox_status = 'new' AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.job_id = j.id)
+       ORDER BY id`,
     )
-    .all(limit)
-    .map((r) => r.id);
+    .all();
 }
 
 export function countUnscoredInbox(db) {
@@ -473,4 +599,106 @@ export function saveApplication(db, jobId, changes) {
        follow_up_on = excluded.follow_up_on, notes = excluded.notes, updated_at = ${NOW}`,
   ).run(jobId, next.status, next.appliedOn, next.followUpOn, next.notes);
   return getApplication(db, jobId);
+}
+
+// ---- Discovered boards ----
+
+// Adds a board found in a posting's apply link (or a seed). A board seen before, even one that was
+// dropped, is left as it is. Returns true when it is new.
+export function addDiscoveredBoard(db, { source, board, name = null, origin, at = new Date() }) {
+  return (
+    db.prepare('INSERT OR IGNORE INTO discovered_boards (source, board, name, origin, found_at) VALUES (?, ?, ?, ?, ?)').run(source, board, name, origin, isoSecond(at))
+      .changes > 0
+  );
+}
+
+// Boards still searched, the ones with the latest title match first. [{ source, board, name, origin, foundAt, lastMatchAt }]
+export function activeBoards(db, limit) {
+  return db
+    .prepare(
+      `SELECT source, board, name, origin, found_at, last_match_at FROM discovered_boards WHERE dropped_at IS NULL
+       ORDER BY COALESCE(last_match_at, found_at) DESC, source, board LIMIT ?`,
+    )
+    .all(limit)
+    .map((r) => ({ source: r.source, board: r.board, name: r.name, origin: r.origin, foundAt: r.found_at, lastMatchAt: r.last_match_at }));
+}
+
+export function boardMatched(db, source, board, at = new Date()) {
+  db.prepare('UPDATE discovered_boards SET last_match_at = ? WHERE source = ? AND board = ?').run(isoSecond(at), source, board);
+}
+
+export function dropBoard(db, source, board, reason, at = new Date()) {
+  db.prepare('UPDATE discovered_boards SET dropped_at = ?, dropped_reason = ? WHERE source = ? AND board = ? AND dropped_at IS NULL').run(isoSecond(at), reason, source, board);
+}
+
+// Drops every active board with no title match (counted from when it was found) since `before`.
+// Returns the number dropped.
+export function dropStaleBoards(db, before, reason, at = new Date()) {
+  return db
+    .prepare('UPDATE discovered_boards SET dropped_at = ?, dropped_reason = ? WHERE dropped_at IS NULL AND COALESCE(last_match_at, found_at) < ?')
+    .run(isoSecond(at), reason, isoSecond(before)).changes;
+}
+
+export function countBoards(db) {
+  const row = db.prepare('SELECT SUM(dropped_at IS NULL) AS active, SUM(dropped_at IS NOT NULL) AS dropped FROM discovered_boards').get();
+  return { active: row.active ?? 0, dropped: row.dropped ?? 0 };
+}
+
+// ---- Screenings ----
+
+export function saveScreening(db, jobId, s) {
+  return Number(
+    db
+      .prepare(
+        `INSERT INTO screenings (job_id, model, verdict, model_verdict, excludes_json, duties_json, wishlist_json, reason, checks_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(jobId, s.model, s.verdict, s.modelVerdict ?? null, JSON.stringify(s.excludes), JSON.stringify(s.duties), JSON.stringify(s.wishlist), s.reason ?? '', JSON.stringify(s.checks ?? []))
+      .lastInsertRowid,
+  );
+}
+
+const screeningRow = (r) =>
+  r && {
+    id: r.id,
+    model: r.model,
+    verdict: r.verdict,
+    modelVerdict: r.model_verdict,
+    excludes: JSON.parse(r.excludes_json),
+    duties: JSON.parse(r.duties_json),
+    wishlist: JSON.parse(r.wishlist_json),
+    reason: r.reason,
+    checks: JSON.parse(r.checks_json),
+    createdAt: r.created_at,
+  };
+
+export function latestScreening(db, jobId) {
+  return screeningRow(db.prepare('SELECT * FROM screenings WHERE job_id = ? ORDER BY id DESC LIMIT 1').get(jobId));
+}
+
+// Inbox jobs not screened yet, newest first, the ones whose title passes `first` ahead of the rest.
+export function unscreenedInbox(db, limit, first = null) {
+  const rows = db
+    .prepare(`SELECT id, title FROM jobs j WHERE inbox_status = 'new' AND NOT EXISTS (SELECT 1 FROM screenings s WHERE s.job_id = j.id) ORDER BY created_at DESC, id DESC`)
+    .all();
+  const ordered = first ? [...rows.filter((r) => first(r.title)), ...rows.filter((r) => !first(r.title))] : rows;
+  return ordered.slice(0, limit).map((r) => r.id);
+}
+
+export function countUnscreenedInbox(db) {
+  return db.prepare(`SELECT COUNT(*) AS n FROM jobs j WHERE inbox_status = 'new' AND NOT EXISTS (SELECT 1 FROM screenings s WHERE s.job_id = j.id)`).get().n;
+}
+
+const LATEST_SCREENING = 'SELECT id FROM screenings WHERE job_id = j.id ORDER BY id DESC LIMIT 1';
+
+// Inbox jobs whose latest screening dropped them, with that screening.
+export function listScreenedOut(db) {
+  return db
+    .prepare(
+      `SELECT j.id, j.title, j.company, j.location, j.url, s.* , s.id AS screening_id, j.id AS job_id FROM jobs j
+       JOIN screenings s ON s.id = (${LATEST_SCREENING})
+       WHERE j.inbox_status = 'new' AND s.verdict = 'drop' ORDER BY s.created_at DESC, j.id DESC`,
+    )
+    .all()
+    .map((r) => ({ id: r.job_id, title: r.title, company: r.company, location: r.location, url: r.url, screening: screeningRow({ ...r, id: r.screening_id }) }));
 }

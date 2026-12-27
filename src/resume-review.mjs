@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 import { cleanQuote, plain, quoteFound } from './analyze.mjs';
 import { RESUME, TASKS } from './config.mjs';
 import { countWords, numbersIn } from './letter.mjs';
-import { claudeAvailable, loadPrompt, runTask } from './llm/index.mjs';
+import { claudeAvailable, loadPrompt, mayUseClaude, runTask } from './llm/index.mjs';
 
 // job_keyword marks a suggestion that asks about a requirement of the target job.
 export const REVIEW_RULES = ['action_verb', 'result', 'passive', 'pronoun', 'clarity', 'length', 'grammar', 'format', 'skills', 'job_keyword', 'other'];
@@ -354,7 +354,7 @@ export async function reviewResume({ resume, provider, fetch, apiKey, target }) 
   if (problem) throw new Error(problem);
   const text = resume.replace(/\r\n?/g, '\n');
   const issues = checkResume(text);
-  const redacted = providerFor('resumeReview', provider) === 'claude';
+  const redacted = mayUseClaude(providerFor('resumeReview', provider), { apiKey });
   const sent = redacted ? redactContact(text) : text;
 
   const reply = await runTask('resumeReview', {
@@ -428,7 +428,7 @@ export async function reviseSuggestions({ resume, items, provider, fetch, apiKey
   const problem = resumeProblem(resume) ?? reviseProblem(items);
   if (problem) throw new Error(problem);
   const text = resume.replace(/\r\n?/g, '\n');
-  const sent = providerFor('resumeRevise', provider) === 'claude' ? redactContact(text) : text;
+  const sent = mayUseClaude(providerFor('resumeRevise', provider), { apiKey }) ? redactContact(text) : text;
   const payload = items.map(({ id, original, rewrite, question, answer }) => ({ id, original, rewrite, question, answer: answer.trim() }));
 
   const reply = await runTask('resumeRevise', {

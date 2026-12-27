@@ -26,6 +26,7 @@ const recorded = (file) => JSON.parse(readFileSync(new URL(`./fixtures/ollama/${
 // Answers every Ollama request with one recorded reply and keeps the request bodies.
 function replay(file) {
   const fn = async (url, init) => {
+    if (url.endsWith('/api/tags')) return new Response(JSON.stringify({ models: [{ name: 'qwen3.8:27b', model: 'qwen3.8:27b' }] }));
     fn.requests.push(JSON.parse(init.body));
     return new Response(JSON.stringify(recorded(file)), { status: 200 });
   };
@@ -36,6 +37,7 @@ function replay(file) {
 // Answers a Claude request with the content of a recorded Ollama reply, in the Messages API shape.
 function claudeReplay(file) {
   const fn = async (url, init) => {
+    if (url.endsWith('/api/tags')) return new Response(JSON.stringify({ models: [{ name: 'qwen3.8:27b', model: 'qwen3.8:27b' }] }));
     fn.requests.push(JSON.parse(init.body));
     const text = recorded(file).message.content;
     return new Response(JSON.stringify({ id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-test', content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 });
@@ -228,6 +230,7 @@ const LUMENFIELD_ANALYSIS = {
 // The handwritten review with one more suggestion, as a review tailored to that job would return it.
 function replayTailored() {
   const fn = async (url, init) => {
+    if (url.endsWith('/api/tags')) return new Response(JSON.stringify({ models: [{ name: 'qwen3.8:27b', model: 'qwen3.8:27b' }] }));
     fn.requests.push(JSON.parse(init.body));
     const reply = recorded('resume-weak.review');
     const data = JSON.parse(reply.message.content);

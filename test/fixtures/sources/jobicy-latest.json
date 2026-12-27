@@ -1,0 +1,32 @@
+{
+  "success": true,
+  "friendlyNotice": "Please credit Jobicy and link to the source.",
+  "jobCount": 2,
+  "nextCursor": null,
+  "jobs": [
+    {
+      "id": 701,
+      "url": "https://jobicy.com/jobs/701-customer-success-manager",
+      "jobTitle": "Customer Success Manager",
+      "companyName": "Kettle Works (fictional)",
+      "jobGeo": "USA",
+      "jobType": [
+        "full-time"
+      ],
+      "jobLevel": "Midweight",
+      "jobDescription": "<p>Own onboarding for SMB customers. Apply at <a href=\"https://jobs.lever.co/kettleworks/1c0ffee0-0000-4000-8000-000000000002\">our board</a>.</p>",
+      "salaryMin": 95000,
+      "salaryMax": 115000,
+      "salaryCurrency": "USD",
+      "salaryPeriod": "yearly"
+    },
+    {
+      "id": 702,
+      "url": "https://jobicy.com/jobs/702-backend-engineer",
+      "jobTitle": "Backend Engineer",
+      "companyName": "Orchard Nine (fictional)",
+      "jobGeo": "USA",
+      "jobDescription": "<p>Go and Postgres all day.</p>"
+    }
+  ]
+}

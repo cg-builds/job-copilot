@@ -7,6 +7,7 @@ import { ashbyBoard } from '../src/sources/ashby.mjs';
 import { greenhouseBoard } from '../src/sources/greenhouse.mjs';
 import { leverBoard } from '../src/sources/lever.mjs';
 import { remotiveSearch } from '../src/sources/remotive.mjs';
+import { ycJobPage, ycLocation, ycRolePage } from '../src/sources/ycombinator.mjs';
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/sources/${name}`, import.meta.url), 'utf8');
 
@@ -131,4 +132,93 @@ test('Adzuna only runs with a key, never shows the key, and drops guessed salari
       return true;
     });
   }
+});
+
+test('a Y Combinator role page becomes remote listings, with country codes written out', async () => {
+  const get = pages({ status: 200, body: fixture('yc-role-sales.html') });
+  const postings = await ycRolePage('sales-manager', { get });
+  assert.equal(get.calls.length, 1);
+  assert.equal(get.calls[0].url, 'https://www.ycombinator.com/jobs/role/sales-manager/remote');
+  assert.match(get.calls[0].options.accept, /text\/html/);
+  assert.equal(postings.length, 6, 'a listing that does not link to a YC job page is skipped');
+  const [first] = postings;
+  assert.deepEqual(
+    { source: first.source, externalId: first.externalId, company: first.company, title: first.title, location: first.location, url: first.url },
+    {
+      source: 'ycombinator',
+      externalId: '9001',
+      company: 'Brightloom',
+      title: 'Solutions Engineer',
+      location: 'US / Remote (US)',
+      url: 'https://www.ycombinator.com/companies/brightloom/jobs/aB1cD2e-solutions-engineer',
+    },
+  );
+  assert.match(first.text, /Salary: \$120K - \$150K, 0\.1% - 0\.3% equity/);
+  assert.doesNotMatch(first.text, /workatastartup|account\.ycombinator/, 'the sign-in apply link is not used');
+  assert.equal(postings[2].location, 'United Kingdom / Ireland / Remote (United Kingdom; Ireland)');
+
+  await assert.rejects(ycRolePage('../companies', { get: pages() }), { kind: 'invalid' });
+  await assert.rejects(ycRolePage('sales-manager', { get: pages({ status: 429, body: '' }) }), { kind: 'blocked' });
+  await assert.rejects(ycRolePage('sales-manager', { get: pages({ status: 200, body: '<html>no data</html>' }) }), /without job data/);
+});
+
+test('YC locations: only country codes change, US state codes stay', () => {
+  assert.equal(ycLocation('MX / CO / Remote (MX; CO)'), 'Mexico / Colombia / Remote (Mexico; Colombia)');
+  assert.equal(ycLocation('Toronto, ON, CA / Remote (CA)'), 'Toronto, ON, Canada / Remote (Canada)');
+  assert.equal(ycLocation('San Francisco, CA, US / Remote (US)'), 'San Francisco, CA, US / Remote (US)');
+  assert.equal(ycLocation('San Francisco, CA'), 'San Francisco, CA');
+  assert.equal(ycLocation('Remote'), 'Remote');
+  assert.equal(ycLocation(''), null);
+});
+
+test('a YC job page gives the full description as plain text, and nothing but YC pages is fetched', async () => {
+  const [listing] = await ycRolePage('sales-manager', { get: pages({ status: 200, body: fixture('yc-role-sales.html') }) });
+  const get = pages({ status: 200, body: fixture('yc-job-brightloom.html') });
+  const full = await ycJobPage(listing, { get });
+  assert.equal(get.calls[0].url, listing.url);
+  assert.deepEqual([full.source, full.externalId, full.title, full.company], ['ycombinator', '9001', 'Solutions Engineer', 'Brightloom']);
+  assert.match(full.text, /^Solutions Engineer\nBrightloom \(AI copilots for field crews\)\nLocation: US \/ Remote \(US\)/);
+  assert.match(full.text, /build demos with LLM workflows and our API, and hand off/);
+  assert.doesNotMatch(full.text, /\*\*|## |\]\(/, 'Markdown is gone');
+
+  const elsewhere = { ...listing, url: 'https://www.workatastartup.com/jobs/9001' };
+  const none = pages();
+  await assert.rejects(ycJobPage(elsewhere, { get: none }), { kind: 'invalid' });
+  assert.equal(none.calls.length, 0);
+  const signIn = pages({ status: 200, url: 'https://account.ycombinator.com/authenticate', body: '<form></form>' });
+  await assert.rejects(ycJobPage(listing, { get: signIn }), { kind: 'login' });
+  await assert.rejects(ycJobPage(listing, { get: pages({ status: 404, body: '' }) }), { kind: 'not_found' });
+});
+
+test('Himalayas: US search, the apply link kept unchanged, the Himalayas page as the link', async () => {
+  const { himalayasSearch } = await import('../src/sources/himalayas.mjs');
+  const get = pages({ status: 200, body: fixture('himalayas-search.json') });
+  const [first, second] = await himalayasSearch('Implementation Manager', { get });
+  assert.equal(get.calls[0].url, 'https://himalayas.app/jobs/api/search?q=Implementation%20Manager&country=US&sort=recent');
+  assert.deepEqual([first.source, first.title, first.company, first.location], ['himalayas', 'Implementation Manager', 'Brightloom (fictional)', 'United States (remote)']);
+  assert.equal(first.url, 'https://himalayas.app/companies/brightloom/jobs/implementation-manager');
+  assert.equal(first.applyUrl, 'https://jobs.ashbyhq.com/brightloom/0b7e0000-0000-4000-8000-000000000001');
+  assert.match(first.text, /Lead customer implementations/);
+  assert.match(first.text, /Salary: 110000 to 130000 USD a year/);
+  assert.equal(second.location, 'United Kingdom (remote)');
+  await assert.rejects(himalayasSearch('x', { get: pages({ status: 429, body: '' }) }), { kind: 'blocked' });
+});
+
+test('Jobicy and Remote OK: one request each, credited links, the legal notice skipped', async () => {
+  const { jobicyLatest, JOBICY_URL } = await import('../src/sources/jobicy.mjs');
+  const { remoteOkLatest } = await import('../src/sources/remoteok.mjs');
+  let get = pages({ status: 200, body: fixture('jobicy-latest.json') });
+  const jobs = await jobicyLatest({ get });
+  assert.equal(get.calls[0].url, JOBICY_URL);
+  assert.deepEqual(jobs.map((j) => [j.source, j.externalId, j.title, j.url]), [
+    ['jobicy', '701', 'Customer Success Manager', 'https://jobicy.com/jobs/701-customer-success-manager'],
+    ['jobicy', '702', 'Backend Engineer', 'https://jobicy.com/jobs/702-backend-engineer'],
+  ]);
+  assert.equal(jobs[0].location, 'USA (remote)');
+  get = pages({ status: 200, body: fixture('remoteok-latest.json') });
+  const ok = await remoteOkLatest({ get });
+  assert.equal(get.calls[0].url, 'https://remoteok.com/api');
+  assert.equal(ok.length, 2, 'the first element is the legal notice, not a job');
+  assert.deepEqual([ok[0].title, ok[0].location, ok[0].applyUrl], ['Solutions Engineer', 'US Only (remote)', 'https://job-boards.greenhouse.io/orchardnine/jobs/4004']);
+  assert.doesNotMatch(ok[0].text, /Salary/, 'a zero salary is not shown');
 });

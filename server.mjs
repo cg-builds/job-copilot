@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyzePosting } from './src/analyze.mjs';
-import { OLLAMA, SOURCES } from './src/config.mjs';
+import { DEMO, OLLAMA, OLLAMA_PC, SOURCES } from './src/config.mjs';
 import {
   APPLICATION_STATUSES,
   INBOX_STATUSES,
@@ -29,15 +29,19 @@ import {
   schemaVersion,
   setInboxStatus,
   updateLetter,
+  latestScreening,
+  listScreenedOut,
 } from './src/db.mjs';
 import { MAX_LETTER_CHARS, draftLetter, recheckFlags } from './src/letter.mjs';
-import { SEARCH_NEEDS_PROFILE, loadWatchlist, runSearch, summaryLines } from './src/search.mjs';
+import { dropReason } from './src/screen.mjs';
+import { SEARCH_NEEDS_PROFILE, hasSearches, loadWatchlist, runSearch, summaryLines } from './src/search.mjs';
 import { adzunaKeys } from './src/sources/adzuna.mjs';
+import { alertKeys } from './src/sources/email-alerts.mjs';
 import { FetchError, MAX_POSTING_TEXT, describeLink, fetchPosting, httpGet } from './src/fetch-posting.mjs';
 import { claudeAvailable } from './src/llm/index.mjs';
 import { checkOllama } from './src/llm/ollama.mjs';
 import { LlmError } from './src/llm/schema.mjs';
-import { DEFAULT_EXAMPLES_DIR, ResumeSaveError, loadProfile, saveResume } from './src/profile.mjs';
+import { DEFAULT_EXAMPLES_DIR, PreferencesSaveError, ResumeSaveError, loadProfile, savePreferences, saveResume } from './src/profile.mjs';
 import { checkResume, jobTarget, resumeProblem, reviewResume, reviseProblem, reviseSuggestions } from './src/resume-review.mjs';
 
 export const HOST = '127.0.0.1';
@@ -61,7 +65,8 @@ const TYPES = {
 };
 
 // Requests whose Host header names anything else are refused, which blocks DNS rebinding.
-const ALLOWED_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const PUBLIC_HOSTS = (process.env.PUBLIC_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
+const ALLOWED_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]', ...PUBLIC_HOSTS]);
 
 const BASE_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
@@ -84,7 +89,8 @@ function localDate(date = new Date()) {
 }
 
 // llmFetch, getPage, today, env and sleep are for tests: recorded model replies, recorded pages and
-// source replies, a fixed date, no Adzuna key, no delays between source requests.
+// source replies, a fixed date, no Adzuna key, no delays between source requests. The public demo
+// (demo.mjs) uses them too, and searchOptions to search without scoring.
 export function createApp({
   db,
   profileOptions = {},
@@ -94,8 +100,9 @@ export function createApp({
   today = () => localDate(),
   env = process.env,
   sleep,
+  searchOptions = {},
 }) {
-  const ctx = { db, profileOptions, publicDir, llmFetch, getPage, today, env, sleep };
+  const ctx = { db, profileOptions, publicDir, llmFetch, getPage, today, env, sleep, searchOptions };
   ctx.runner = createRunner(ctx);
   const server = createServer(async (req, res) => {
     try {
@@ -117,6 +124,7 @@ export function createApp({
 const ROUTES = [
   [/^\/api\/health$/, { GET: health }],
   [/^\/api\/profile$/, { GET: (req, res, ctx) => sendJson(res, 200, loadProfile(ctx.profileOptions)) }],
+  [/^\/api\/preferences$/, { PUT: savePreferencesEdits }],
   [/^\/api\/ollama$/, { GET: ollamaStatus }],
   [/^\/api\/jobs$/, { GET: jobList, POST: createJob }],
   [/^\/api\/jobs\/(\d{1,12})$/, { GET: jobDetail }],
@@ -182,6 +190,7 @@ function sameOrigin(req) {
   } catch {
     return false;
   }
+  if (PUBLIC_HOSTS.includes(url.hostname)) return url.protocol === 'https:';
   return url.protocol === 'http:' && ALLOWED_HOSTNAMES.has(url.hostname) && Number(url.port || 80) === req.socket.localPort;
 }
 
@@ -228,7 +237,34 @@ function health(req, res, ctx) {
 }
 
 async function ollamaStatus(req, res, ctx) {
-  sendJson(res, 200, { model: OLLAMA.model, ...(await checkOllama({ url: OLLAMA.url, model: OLLAMA.model, fetch: ctx.llmFetch })) });
+  if (DEMO) {
+    // The public demo only has the server's model, behind the demo model gate.
+    const local = await checkOllama({ url: OLLAMA.url, model: OLLAMA.model, fetch: ctx.llmFetch });
+    const message = local.running ? local.message : "The demo's AI is offline right now. The sample jobs and everything else still work.";
+    return sendJson(res, 200, { model: OLLAMA.model, running: local.running, modelInstalled: local.modelInstalled, message, notice: null, pc: null, server: local, claudeAvailable: false });
+  }
+  const [pc, local] = await Promise.all([
+    checkOllama({ url: OLLAMA_PC.url, model: OLLAMA_PC.model, timeoutMs: OLLAMA_PC.checkMs, fetch: ctx.llmFetch }),
+    checkOllama({ url: OLLAMA.url, model: OLLAMA.model, fetch: ctx.llmFetch }),
+  ]);
+  const pcReady = pc.running && pc.modelInstalled;
+  const localReady = local.running && local.modelInstalled;
+  const claude = claudeAvailable(ctx.env);
+  // notice: shown on the page while the PC is unavailable but something else can do the work.
+  let notice = null;
+  if (!pcReady && (claude || localReady)) {
+    notice = `${OLLAMA_PC.label}: ${pc.message} Until it is back, analysis uses ${claude ? `Claude${localReady ? `, then the server's ${OLLAMA.model}` : ''}` : `the server's smaller ${OLLAMA.model}, which is slower and less thorough`}.`;
+  }
+  sendJson(res, 200, {
+    model: OLLAMA_PC.model,
+    running: pc.running || local.running || claude,
+    modelInstalled: pcReady || localReady || claude,
+    message: pcReady ? pc.message : `${OLLAMA_PC.label}: ${pc.message} ${OLLAMA.label}: ${local.message}`,
+    notice,
+    pc,
+    server: local,
+    claudeAvailable: claude,
+  });
 }
 
 function jobList(req, res, ctx) {
@@ -241,6 +277,7 @@ function jobDetail(req, res, ctx, id) {
   sendJson(res, 200, {
     job,
     analysis: latestAnalysis(ctx.db, job.id),
+    screening: latestScreening(ctx.db, job.id),
     application: getApplication(ctx.db, job.id),
     letter: latestLetter(ctx.db, job.id),
     run: ctx.runner.get('analyze', job.id),
@@ -373,13 +410,13 @@ function updateApplication(req, res, ctx, id, body) {
 
 // ---- Auto-search inbox ----
 
-function sourceStatus(ctx) {
+function sourceStatus(ctx, watchlist) {
   return Object.entries(SOURCES).map(([source, rule]) => ({
     source,
     name: rule.name,
     last: lastFetch(ctx.db, source)?.fetched_at ?? null,
     perDay: rule.perDay ?? null,
-    enabled: source !== 'adzuna' || Boolean(adzunaKeys(ctx.env)),
+    enabled: source === 'adzuna' ? Boolean(adzunaKeys(ctx.env)) : source === 'alerts' ? Boolean(alertKeys(ctx.env)) : source === 'ycombinator' ? Boolean(watchlist.ycRoles.length) : ['himalayas', 'jobicy', 'remoteok'].includes(source) ? watchlist.apis.includes(source) : true,
   }));
 }
 
@@ -388,11 +425,13 @@ function inbox(req, res, ctx) {
   const watchlist = loadWatchlist({ dataDir: ctx.profileOptions.dataDir });
   sendJson(res, 200, {
     jobs: listInbox(ctx.db),
+    // Inbox jobs the reading screen dropped, each with its first reason and the posting's own words.
+    screenedOut: listScreenedOut(ctx.db).map(({ screening, ...job }) => ({ ...job, ...dropReason(screening) })),
     run: ctx.runner.get('search', 0),
     canSearch: profile.source === 'data',
     needsProfile: profile.source === 'data' ? null : SEARCH_NEEDS_PROFILE,
-    watchlist: { found: watchlist.found, companies: watchlist.companies, searches: watchlist.searches, problems: watchlist.problems },
-    sources: sourceStatus(ctx),
+    watchlist: { found: watchlist.found, companies: watchlist.companies, searches: watchlist.searches, ycRoles: watchlist.ycRoles, apis: watchlist.apis, discover: watchlist.discover, problems: watchlist.problems },
+    sources: sourceStatus(ctx, watchlist),
   });
 }
 
@@ -400,8 +439,8 @@ function startSearch(req, res, ctx, body) {
   onlyKeys(body, []);
   if (loadProfile(ctx.profileOptions).source !== 'data') throw new HttpError(409, SEARCH_NEEDS_PROFILE);
   const watchlist = loadWatchlist({ dataDir: ctx.profileOptions.dataDir });
-  if (!watchlist.companies.length && !watchlist.searches.length) {
-    throw new HttpError(409, watchlist.found ? 'The watchlist has no companies and no search terms.' : watchlist.problems[0]);
+  if (!hasSearches(watchlist)) {
+    throw new HttpError(409, watchlist.found ? 'The watchlist has no companies, search terms or Y Combinator roles.' : watchlist.problems[0]);
   }
   const { run, started } = ctx.runner.start('search', 0);
   sendJson(res, started ? 202 : 200, { run });
@@ -418,10 +457,10 @@ function updateInbox(req, res, ctx, id, body) {
 
 // ---- Resume editor (Milestone 8). Reviews live in memory only: the saved resume is the result. ----
 
-// provider is optional; Claude only when its key is set.
+// provider is optional (auto, ollama or claude); Claude only when its key is set.
 function resumeProvider(ctx, provider) {
-  if (provider === undefined || provider === 'ollama') return provider;
-  if (provider !== 'claude') throw new HttpError(400, 'provider must be ollama or claude.');
+  if (provider === undefined || provider === 'auto' || provider === 'ollama') return provider;
+  if (provider !== 'claude') throw new HttpError(400, 'provider must be auto, ollama or claude.');
   if (!claudeAvailable(ctx.env)) throw new HttpError(400, 'Claude is off because ANTHROPIC_API_KEY is not set.');
   return provider;
 }
@@ -518,6 +557,24 @@ function saveResumeEdits(req, res, ctx, body) {
   sendJson(res, 200, { profile: loadProfile(ctx.profileOptions), backup: saved.backup, note: STALE_SCORES });
 }
 
+const STALE_PREFERENCES = 'The next search uses these preferences. Fit scores for jobs you already analyzed were made with the old ones. Analyze a job again to update its score.';
+
+// { preferences }: checks and saves data/preferences.json after copying the old one.
+function savePreferencesEdits(req, res, ctx, body) {
+  onlyKeys(body, ['preferences']);
+  if (loadProfile(ctx.profileOptions).source === 'example') {
+    throw new HttpError(409, 'The app is showing the fictional example profile. Save your own resume first, then your preferences.');
+  }
+  let saved;
+  try {
+    saved = savePreferences(body.preferences, { dataDir: ctx.profileOptions.dataDir });
+  } catch (err) {
+    if (err instanceof PreferencesSaveError) throw new HttpError(400, err.message);
+    throw err;
+  }
+  sendJson(res, 200, { profile: loadProfile(ctx.profileOptions), backup: saved.backup, note: STALE_PREFERENCES });
+}
+
 const isActive = (run) => run?.state === 'queued' || run?.state === 'running';
 
 // What each kind of background run does. run.stage is shown on the page while it runs.
@@ -533,6 +590,7 @@ const TASK_RUNS = {
       llmFetch: ctx.llmFetch,
       ...(ctx.sleep ? { sleep: ctx.sleep } : {}),
       onProgress: (text) => (run.stage = text),
+      ...ctx.searchOptions,
     });
     run.lines = summaryLines(run.summary);
   },

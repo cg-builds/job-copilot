@@ -1,0 +1,284 @@
+{
+ "note": "Fictional saved screening replies for the public demo and tests. Each reply is in the model's format and goes through the same checks as a real one.",
+ "jobs": [
+  {
+   "posting": "harborline-implementation-specialist",
+   "title": "Implementation Specialist, Websites",
+   "company": "Harborline Nonprofit Tech",
+   "location": "Remote (US, Eastern time)",
+   "place": "inbox",
+   "expect": "one_gap",
+   "reply": {
+    "excludes": [],
+    "duties": [
+     {
+      "duty": "Launch WooCommerce shops",
+      "posting_quote": "Launch WooCommerce shops for nonprofit gift stores",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "Developed WooCommerce stores for 12 small retailers"
+     },
+     {
+      "duty": "Set up automated deploys",
+      "posting_quote": "Set up automated deploys for each client site",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "Set up automated deploys with GitHub Actions and WP-CLI"
+     },
+     {
+      "duty": "Lead weekly onboarding calls",
+      "posting_quote": "Lead weekly onboarding calls with new clients",
+      "kind": "duty",
+      "status": "new",
+      "resume_quote": null
+     },
+     {
+      "duty": "Track renewals and upsells",
+      "posting_quote": "Track each client's renewals and upsells in HubSpot",
+      "kind": "duty",
+      "status": "new",
+      "resume_quote": null
+     }
+    ],
+    "wishlist_missed": [
+     {
+      "item": "HubSpot",
+      "quote": "HubSpot"
+     },
+     {
+      "item": "Nonprofit sector experience",
+      "quote": "Experience in the nonprofit sector"
+     }
+    ],
+    "verdict": "one_gap",
+    "reason": "You have launched WooCommerce stores and set up automated deploys, which is the build half of this role. Leading client onboarding calls and tracking renewals would be new for you."
+   }
+  },
+  {
+   "posting": "brightloom-ai-solutions-engineer",
+   "title": "AI Solutions Engineer",
+   "company": "Brightloom Learning",
+   "location": "Remote (United States)",
+   "place": "inbox",
+   "expect": "meets_all",
+   "reply": {
+    "excludes": [],
+    "duties": [
+     {
+      "duty": "Build retrieval demos over a prospect's pages",
+      "posting_quote": "Build retrieval demos over a prospect's own course pages",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "Built an internal FAQ chatbot over 400 support articles using RAG and a local model"
+     },
+     {
+      "duty": "Measure answer quality with labeled test sets",
+      "posting_quote": "Measure answer quality with small labeled test sets before each launch",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "a test set of 50 labeled examples for comparing prompts, with an agreement report"
+     },
+     {
+      "duty": "Move course sites onto a block theme",
+      "posting_quote": "Move customer course sites onto our WordPress block theme",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "Migrated 20 sites from classic themes to the block editor"
+     },
+     {
+      "duty": "Audit and fix speed and accessibility",
+      "posting_quote": "Audit customer sites for speed and accessibility, and fix what you find",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "Cut average page load time from 4.1 s to 1.6 s across the agency's top 10 sites"
+     },
+     {
+      "duty": "Write setup guides for customers",
+      "posting_quote": "Write setup guides that college staff can follow on their own",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "writes clear documentation"
+     },
+     {
+      "duty": "Python",
+      "posting_quote": "Python",
+      "kind": "tool",
+      "status": "new",
+      "resume_quote": null
+     }
+    ],
+    "wishlist_missed": [
+     {
+      "item": "Education technology experience",
+      "quote": "Experience in education technology"
+     },
+     {
+      "item": "Salesforce",
+      "quote": "Salesforce"
+     }
+    ],
+    "verdict": "meets_all",
+    "reason": "Every duty in this posting matches work on your resume, from the RAG chatbot to the block theme migrations and the documentation you write. Python, edtech and Salesforce are nice-to-haves you do not show."
+   }
+  },
+  {
+   "posting": "fernway-backend-engineer",
+   "title": "Backend Engineer, Ledger Services",
+   "company": "Fernway Payments",
+   "location": "Remote (United States)",
+   "place": "inbox",
+   "expect": "drop",
+   "reply": {
+    "excludes": [
+     {
+      "rule": "coding_main",
+      "quote": "Most of your day is writing Go services and SQL migrations for our payments ledger."
+     }
+    ],
+    "duties": [
+     {
+      "duty": "Write and review Go services",
+      "posting_quote": "Write and review Go services for the ledger",
+      "kind": "duty",
+      "status": "new",
+      "resume_quote": null
+     },
+     {
+      "duty": "Run SQL migrations on large tables",
+      "posting_quote": "Plan and run SQL migrations on large tables",
+      "kind": "duty",
+      "status": "new",
+      "resume_quote": null
+     },
+     {
+      "duty": "Weekly on-call rotation",
+      "posting_quote": "Take a turn on the weekly on-call rotation",
+      "kind": "duty",
+      "status": "new",
+      "resume_quote": null
+     }
+    ],
+    "wishlist_missed": [],
+    "verdict": "drop",
+    "reason": "Writing Go and SQL is the whole day in this role, which is a hard exclude."
+   }
+  },
+  {
+   "posting": "tidewater-senior-ai-solutions-engineer",
+   "title": "Senior AI Solutions Engineer",
+   "company": "Tidewater Analytics",
+   "location": "Remote (United States)",
+   "place": "inbox",
+   "expect": "drop",
+   "reply": null
+  },
+  {
+   "posting": "granite-peak-web-developer",
+   "title": "Web Developer",
+   "company": "Granite Peak Outfitters",
+   "location": "Denver, CO",
+   "place": "inbox",
+   "expect": "drop",
+   "reply": null
+  },
+  {
+   "posting": "../postings/ai-engineer-lumenfield",
+   "place": "tracker",
+   "expect": "one_gap",
+   "reply": {
+    "excludes": [],
+    "duties": [
+     {
+      "duty": "Build RAG features over documents",
+      "posting_quote": "Build retrieval augmented generation (RAG) features over customer documents",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "Built an internal FAQ chatbot over 400 support articles using RAG and a local model"
+     },
+     {
+      "duty": "Design prompts and evaluation sets",
+      "posting_quote": "Design prompts and evaluation sets, and track quality over time",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "a test set of 50 labeled examples for comparing prompts, with an agreement report"
+     },
+     {
+      "duty": "Ship features in Node.js and Python services",
+      "posting_quote": "Ship features in our Node.js and Python services",
+      "kind": "duty",
+      "status": "new",
+      "resume_quote": null
+     },
+     {
+      "duty": "Build accessible interfaces with a designer",
+      "posting_quote": "Work with our designer on clear, accessible interfaces",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "Wrote the studio's accessibility checklist and trained 4 developers to use it"
+     },
+     {
+      "duty": "Python",
+      "posting_quote": "Python",
+      "kind": "tool",
+      "status": "new",
+      "resume_quote": null
+     }
+    ],
+    "wishlist_missed": [
+     {
+      "item": "TypeScript",
+      "quote": "TypeScript"
+     }
+    ],
+    "verdict": "one_gap",
+    "reason": "Your RAG chatbot, prompt evaluation kit and accessibility work cover most of this role. Shipping in Python services would be new; your back-end work is PHP and Node.js."
+   }
+  },
+  {
+   "posting": "../postings/wordpress-developer-cedar-quill",
+   "place": "tracker",
+   "expect": "meets_all",
+   "reply": {
+    "excludes": [],
+    "duties": [
+     {
+      "duty": "Build custom block themes",
+      "posting_quote": "Build custom block themes and Gutenberg blocks",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "Built and maintained 30+ client sites on custom block themes"
+     },
+     {
+      "duty": "Maintain WooCommerce stores",
+      "posting_quote": "Maintain and extend WooCommerce stores",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "Developed WooCommerce stores for 12 small retailers"
+     },
+     {
+      "duty": "Keep sites fast and accessible",
+      "posting_quote": "Keep sites fast and accessible (WCAG 2.1 AA)",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "Cut average page load time from 4.1 s to 1.6 s across the agency's top 10 sites"
+     },
+     {
+      "duty": "Mentor a junior developer",
+      "posting_quote": "Mentor a junior developer",
+      "kind": "duty",
+      "status": "done",
+      "resume_quote": "Wrote the studio's accessibility checklist and trained 4 developers to use it"
+     }
+    ],
+    "wishlist_missed": [
+     {
+      "item": "Headless WordPress",
+      "quote": "Experience with headless WordPress"
+     }
+    ],
+    "verdict": "meets_all",
+    "reason": "You have done each duty here, and the hybrid office in Riverton is near you. Headless WordPress is the one bonus item you do not show."
+   }
+  }
+ ]
+}

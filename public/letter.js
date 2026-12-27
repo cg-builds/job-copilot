@@ -47,7 +47,7 @@ export function createLetterCard({ jobId, onStart, onAnalyze }) {
     if (editor?.dirty && !confirm('You have unsaved edits. Redraft anyway? Your saved text stays in the database as an earlier draft.')) return;
     button.disabled = true;
     try {
-      await sendJson('POST', `/api/jobs/${jobId}/letter`, {});
+      await sendJson('POST', `api/jobs/${jobId}/letter`, {});
       await onStart();
     } catch (err) {
       button.disabled = false;
@@ -219,7 +219,7 @@ export function createLetterCard({ jobId, onStart, onAnalyze }) {
       button.disabled = true;
       const confirmed = [...flagsBox.querySelectorAll('input[type=checkbox]:checked')].map((b) => b.value);
       try {
-        ({ letter } = await sendJson('PATCH', `/api/letters/${letter.id}`, { body: text.value, confirmed }));
+        ({ letter } = await sendJson('PATCH', `api/letters/${letter.id}`, { body: text.value, confirmed }));
         view.dirty = false;
         renderMeta();
         renderFlags();

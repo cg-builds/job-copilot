@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SCORE_SCHEMA } from '../src/analyze.mjs';
-import { OLLAMA, TASKS } from '../src/config.mjs';
+import { OLLAMA, OLLAMA_PC, TASKS } from '../src/config.mjs';
 import { runTask } from '../src/llm/index.mjs';
 import { checkOllama, ollamaChat } from '../src/llm/ollama.mjs';
 
@@ -12,6 +12,8 @@ const recorded = (name) => JSON.parse(readFileSync(new URL(`./fixtures/ollama/${
 function fakeFetch(...replies) {
   const calls = [];
   const fn = async (url, init = {}) => {
+    // The quick check of the desktop PC before each task: the PC is up with its model.
+    if (url.endsWith('/api/tags') && !fn.ownTags) return new Response(JSON.stringify({ models: [{ name: 'qwen3.8:27b', model: 'qwen3.8:27b' }] }));
     calls.push({ url, init, body: init.body ? JSON.parse(init.body) : null });
     const reply = replies[Math.min(calls.length, replies.length) - 1];
     if (reply instanceof Error) throw reply;
@@ -20,6 +22,9 @@ function fakeFetch(...replies) {
   fn.calls = calls;
   return fn;
 }
+
+// For checkOllama's own test: the given replies answer /api/tags too.
+const ownTags = (fn) => Object.assign(fn, { ownTags: true });
 
 const chat = (fetch, extra = {}) =>
   ollamaChat({ ...OLLAMA, system: 'SYSTEM', messages: [{ role: 'user', content: 'USER' }], schema: SCORE_SCHEMA, fetch, ...extra });
@@ -55,7 +60,7 @@ test('a slow model times out with a clear message', async () => {
 
 test('a model that is not pulled says how to pull it', async () => {
   const fetch = fakeFetch({ status: 404, body: { error: "model 'qwen3.8:27b' not found" } });
-  await assert.rejects(chat(fetch), { kind: 'model_missing', message: /Run: ollama pull qwen3\.8:27b/ });
+  await assert.rejects(chat(fetch), { kind: 'model_missing', message: new RegExp(`Run: ollama pull ${OLLAMA.model}`) });
 });
 
 test('other Ollama errors and unreadable replies are reported', async () => {
@@ -74,18 +79,18 @@ test('a reply cut off by the length limit is not used', async () => {
 
 test('checkOllama reports running, model installed or missing, and not running', async () => {
   const tags = { models: [{ name: 'qwen3.8:27b', model: 'qwen3.8:27b' }, { name: 'tiny:latest', model: 'tiny:latest' }] };
-  assert.deepEqual(await checkOllama({ url: OLLAMA.url, model: 'qwen3.8:27b', fetch: fakeFetch({ body: tags }) }), {
+  assert.deepEqual(await checkOllama({ url: OLLAMA.url, model: 'qwen3.8:27b', fetch: ownTags(fakeFetch({ body: tags })) }), {
     running: true,
     modelInstalled: true,
     message: 'Ollama is running with qwen3.8:27b.',
   });
-  assert.equal((await checkOllama({ url: OLLAMA.url, model: 'tiny', fetch: fakeFetch({ body: tags }) })).modelInstalled, true);
+  assert.equal((await checkOllama({ url: OLLAMA.url, model: 'tiny', fetch: ownTags(fakeFetch({ body: tags })) })).modelInstalled, true);
 
-  const missing = await checkOllama({ url: OLLAMA.url, model: 'other:7b', fetch: fakeFetch({ body: tags }) });
+  const missing = await checkOllama({ url: OLLAMA.url, model: 'other:7b', fetch: ownTags(fakeFetch({ body: tags })) });
   assert.equal(missing.modelInstalled, false);
   assert.match(missing.message, /ollama pull other:7b/);
 
-  const down = await checkOllama({ url: OLLAMA.url, model: 'qwen3.8:27b', fetch: fakeFetch(new TypeError('fetch failed')) });
+  const down = await checkOllama({ url: OLLAMA.url, model: 'qwen3.8:27b', fetch: ownTags(fakeFetch(new TypeError('fetch failed'))) });
   assert.equal(down.running, false);
   assert.match(down.message, /not running/);
 });
@@ -127,12 +132,67 @@ test('a second bad reply gives up and keeps the raw reply', async () => {
     assert.equal(err.kind, 'invalid_reply');
     assert.equal(err.raw, '{"fit_score": 50}');
     assert.ok(err.details.includes('$.requirements: missing'));
+    // The desktop PC and then the server each get one retry before it gives up.
+    assert.match(err.message, /^No model could do this\. Desktop PC: .*after one retry.* Server: .*after one retry/);
     return true;
   });
-  assert.equal(fetch.calls.length, 2);
+  assert.deepEqual(fetch.calls.map((c) => c.body.model), [OLLAMA_PC.model, OLLAMA_PC.model, OLLAMA.model, OLLAMA.model]);
 });
 
 test('runTask refuses unknown tasks and providers', async () => {
   await assert.rejects(runTask('dance', { system: 'S', user: 'U', schema: SCORE_SCHEMA }), /Unknown task/);
   await assert.rejects(runTask('score', { system: 'S', user: 'U', schema: SCORE_SCHEMA, provider: 'gpt' }), /Unknown provider/);
+});
+
+test('tasks try the desktop PC, then Claude when its key is set, then the server', async () => {
+  const good = recorded('ai-engineer-lumenfield.score');
+  const claudeReply = { id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-test', content: [{ type: 'text', text: good.message.content }], stop_reason: 'end_turn' };
+  // A network where each place is up or down.
+  const network = (up) => {
+    const fn = async (url, init = {}) => {
+      const place = url.startsWith(OLLAMA_PC.url) ? 'pc' : url.startsWith(OLLAMA.url) ? 'server' : 'claude';
+      fn.asked.push(place);
+      if (!up.includes(place)) throw new TypeError('fetch failed');
+      if (url.endsWith('/api/tags')) return new Response(JSON.stringify({ models: [{ name: OLLAMA_PC.model, model: OLLAMA_PC.model }] }));
+      if (place === 'claude') return new Response(JSON.stringify(claudeReply));
+      return new Response(JSON.stringify({ ...good, model: JSON.parse(init.body).model }));
+    };
+    fn.asked = [];
+    return fn;
+  };
+  const run = (fetch, extra = {}) => runTask('score', { system: 'S', user: 'U', schema: SCORE_SCHEMA, fetch, ...extra });
+
+  let fetch = network(['pc', 'claude', 'server']);
+  assert.equal((await run(fetch, { apiKey: 'test-key-not-real' })).model, `ollama/${OLLAMA_PC.model}`);
+  assert.deepEqual(fetch.asked, ['pc', 'pc']);
+
+  fetch = network(['claude', 'server']);
+  assert.equal((await run(fetch, { apiKey: 'test-key-not-real' })).model, 'claude/claude-test');
+  assert.deepEqual(fetch.asked, ['pc', 'claude']);
+  // The PC stays skipped for a minute, without another wait.
+  await run(fetch, { apiKey: 'test-key-not-real' });
+  assert.deepEqual(fetch.asked, ['pc', 'claude', 'claude']);
+
+  fetch = network(['server']);
+  const fallback = await run(fetch);
+  assert.equal(fallback.model, `ollama/${OLLAMA.model}`);
+  assert.deepEqual(fetch.asked, ['pc', 'server']);
+  assert.equal(fallback.data.fit_score, 72);
+
+  // 'ollama' never uses Claude, 'claude' uses nothing else.
+  fetch = network(['claude', 'server']);
+  assert.equal((await run(fetch, { apiKey: 'test-key-not-real', provider: 'ollama' })).model, `ollama/${OLLAMA.model}`);
+  fetch = network(['pc', 'server']);
+  await assert.rejects(run(fetch, { apiKey: 'test-key-not-real', provider: 'claude' }), { kind: 'unavailable' });
+  assert.deepEqual(fetch.asked, ['claude']);
+
+  // Nothing up: one error that names every place.
+  fetch = network([]);
+  await assert.rejects(run(fetch), { kind: 'unavailable', message: /^No model could do this\. Desktop PC: .* Server: .*Start Ollama/ });
+});
+
+test('the server never runs the bigger model or reasoning', () => {
+  assert.equal(OLLAMA.think, false);
+  assert.ok(OLLAMA.options.num_ctx <= 8192);
+  assert.notEqual(OLLAMA.model, OLLAMA_PC.model);
 });

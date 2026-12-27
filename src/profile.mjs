@@ -1,5 +1,5 @@
 // Loads CG's resume and preferences from data/, or the fictional example profile when data/ has no resume.
-// Also saves an edited resume, keeping a copy of the old one.
+// Also saves an edited resume or preferences, keeping a copy of the old file.
 import { constants, copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,15 +10,18 @@ export const DEFAULT_DATA_DIR = join(root, 'data');
 export const DEFAULT_EXAMPLES_DIR = join(root, 'examples');
 
 export const TRACKS = ['ai', 'wordpress'];
-const PREFERENCE_FIELDS = ['tracks', 'location', 'salaryFloor', 'dealbreakers', 'keywords', 'priorities'];
-const LOCATION_FIELDS = ['remote', 'remoteOnly', 'hybridNear', 'maxCommuteMiles'];
+const PREFERENCE_FIELDS = ['tracks', 'location', 'salaryFloor', 'dealbreakers', 'targetTitles', 'titleFamilies', 'excludeTitles', 'keywords', 'priorities'];
+const LOCATION_FIELDS = ['remote', 'remoteOnly', 'usOnly', 'hybridNear', 'maxCommuteMiles'];
 
 export function emptyPreferences() {
   return {
     tracks: [...TRACKS],
-    location: { remote: true, remoteOnly: false, hybridNear: null, maxCommuteMiles: null },
+    location: { remote: true, remoteOnly: false, usOnly: false, hybridNear: null, maxCommuteMiles: null },
     salaryFloor: null,
     dealbreakers: [],
+    targetTitles: [],
+    titleFamilies: [],
+    excludeTitles: [],
     keywords: { ai: [], wordpress: [] },
     priorities: [],
   };
@@ -76,19 +79,32 @@ function stamp(date) {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
-// Copies resume.md to resume-history/resume-YYYYMMDD-HHMMSS.md (then -2, -3 when the name is taken)
-// and returns that path relative to the data folder.
-function backUpResume(dataDir, now) {
-  const dir = join(dataDir, RESUME_HISTORY_DIR);
+// Copies dataDir/<name>.<ext> to <historyDir>/<name>-YYYYMMDD-HHMMSS.<ext> (then -2, -3 when the
+// name is taken) and returns that path relative to the data folder.
+function backUp(dataDir, file, historyDir, now) {
+  const dot = file.lastIndexOf('.');
+  const [name, ext] = [file.slice(0, dot), file.slice(dot)];
+  const dir = join(dataDir, historyDir);
   mkdirSync(dir, { recursive: true });
   for (let n = 1; ; n++) {
-    const name = `resume-${stamp(now)}${n > 1 ? `-${n}` : ''}.md`;
+    const copy = `${name}-${stamp(now)}${n > 1 ? `-${n}` : ''}${ext}`;
     try {
-      copyFileSync(join(dataDir, 'resume.md'), join(dir, name), constants.COPYFILE_EXCL);
-      return `${RESUME_HISTORY_DIR}/${name}`;
+      copyFileSync(join(dataDir, file), join(dir, copy), constants.COPYFILE_EXCL);
+      return `${historyDir}/${copy}`;
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
     }
+  }
+}
+
+// Writes text to a temp file that is renamed over dataDir/file, so a crash never leaves half a file.
+function writeAtomic(dataDir, file, text) {
+  const temp = join(dataDir, `.${file}-${process.pid}-${Date.now()}.tmp`);
+  try {
+    writeFileSync(temp, text, { flag: 'wx' });
+    renameSync(temp, join(dataDir, file));
+  } finally {
+    rmSync(temp, { force: true });
   }
 }
 
@@ -107,15 +123,27 @@ export function saveResume(text, { dataDir = DEFAULT_DATA_DIR, now = new Date() 
 
   mkdirSync(dataDir, { recursive: true });
   const old = readText(join(dataDir, 'resume.md'));
-  const backup = old !== null && old.trim() ? backUpResume(dataDir, now) : null;
-  const temp = join(dataDir, `.resume-${process.pid}-${Date.now()}.tmp`);
-  try {
-    writeFileSync(temp, `${lines.join('\n').trimEnd()}\n`, { flag: 'wx' });
-    renameSync(temp, join(dataDir, 'resume.md'));
-  } finally {
-    rmSync(temp, { force: true });
-  }
+  const backup = old !== null && old.trim() ? backUp(dataDir, 'resume.md', RESUME_HISTORY_DIR, now) : null;
+  writeAtomic(dataDir, 'resume.md', `${lines.join('\n').trimEnd()}\n`);
   return { backup };
+}
+
+// Preferences that cannot be saved as they are; the message is in plain words for the page.
+export class PreferencesSaveError extends Error {}
+
+export const PREFERENCES_HISTORY_DIR = 'preferences-history';
+
+// Writes raw preferences to dataDir/preferences.json. Unlike loading, any problem refuses the
+// save, so nothing CG typed is silently dropped. The old file is copied to preferences-history/
+// first. Returns { preferences, backup } (backup is null when there was no file to keep).
+export function savePreferences(raw, { dataDir = DEFAULT_DATA_DIR, now = new Date() } = {}) {
+  const { preferences, problems } = validatePreferences(raw);
+  if (problems.length) throw new PreferencesSaveError(`Not saved: ${problems.join('; ')}.`);
+  mkdirSync(dataDir, { recursive: true });
+  const old = readText(join(dataDir, 'preferences.json'));
+  const backup = old !== null && old.trim() ? backUp(dataDir, 'preferences.json', PREFERENCES_HISTORY_DIR, now) : null;
+  writeAtomic(dataDir, 'preferences.json', `${JSON.stringify(preferences, null, 2)}\n`);
+  return { preferences, backup };
 }
 
 // Returns clean preferences plus a list of problems. Bad values are reported and replaced
@@ -154,6 +182,11 @@ export function validatePreferences(raw) {
         if (typeof loc.remoteOnly === 'boolean') prefs.location.remoteOnly = loc.remoteOnly;
         else problems.push('location.remoteOnly must be true or false');
       }
+      // usOnly: skip found jobs whose location names only places outside the United States.
+      if (loc.usOnly !== undefined) {
+        if (typeof loc.usOnly === 'boolean') prefs.location.usOnly = loc.usOnly;
+        else problems.push('location.usOnly must be true or false');
+      }
       if (loc.hybridNear != null) {
         if (typeof loc.hybridNear === 'string' && loc.hybridNear.trim()) prefs.location.hybridNear = loc.hybridNear.trim();
         else problems.push('location.hybridNear must be a place name or null');
@@ -170,14 +203,27 @@ export function validatePreferences(raw) {
     else problems.push('salaryFloor must be a positive number (yearly, in dollars) or null');
   }
 
-  if (raw.dealbreakers !== undefined) prefs.dealbreakers = textList(raw.dealbreakers, 'dealbreakers', problems);
+  // Phrase lists: an entry written as "Senior, Staff, Lead" counts as three phrases, not one.
+  if (raw.dealbreakers !== undefined) prefs.dealbreakers = phraseList(raw.dealbreakers, 'dealbreakers', problems);
+
+  // The roles CG wants, such as "AI Solutions Consultant". Found jobs must have one of these as their title,
+  // and the score leans on it (src/analyze.mjs).
+  if (raw.targetTitles !== undefined) prefs.targetTitles = phraseList(raw.targetTitles, 'targetTitles', problems);
+
+  // Wider role families, such as "Implementation" or "Customer Success". A found job passes the
+  // search's title gate when its title matches a target title or a family; the reading screen then
+  // judges the work. Families do not raise the score the way target titles do.
+  if (raw.titleFamilies !== undefined) prefs.titleFamilies = phraseList(raw.titleFamilies, 'titleFamilies', problems);
+
+  // Phrases checked against the job title only, such as "Senior" or "Account Executive".
+  if (raw.excludeTitles !== undefined) prefs.excludeTitles = phraseList(raw.excludeTitles, 'excludeTitles', problems);
 
   if (raw.keywords !== undefined) {
     if (!isPlainObject(raw.keywords)) {
       problems.push(`keywords must be an object with ${TRACKS.join(' and ')} lists`);
     } else {
       for (const key of Object.keys(raw.keywords)) {
-        if (TRACKS.includes(key)) prefs.keywords[key] = textList(raw.keywords[key], `keywords.${key}`, problems);
+        if (TRACKS.includes(key)) prefs.keywords[key] = phraseList(raw.keywords[key], `keywords.${key}`, problems);
         else problems.push(`unknown field "keywords.${key}" was ignored`);
       }
     }
@@ -198,6 +244,18 @@ function textList(value, field, problems) {
   for (const item of value) {
     if (typeof item === 'string' && item.trim()) out.push(item.trim());
     else problems.push(`${field}: skipped an entry that is not text`);
+  }
+  return out;
+}
+
+// A text list where commas also separate entries. A comma between digits ("$100,000") is kept.
+function phraseList(value, field, problems) {
+  const out = [];
+  for (const item of textList(value, field, problems)) {
+    for (const part of item.split(/,(?!\d)/)) {
+      const phrase = part.trim();
+      if (phrase && !out.some((p) => p.toLowerCase() === phrase.toLowerCase())) out.push(phrase);
+    }
   }
   return out;
 }

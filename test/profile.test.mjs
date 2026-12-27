@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_EXAMPLES_DIR, ResumeSaveError, emptyPreferences, loadProfile, saveResume, validatePreferences } from '../src/profile.mjs';
+import {
+  DEFAULT_EXAMPLES_DIR,
+  PreferencesSaveError,
+  ResumeSaveError,
+  emptyPreferences,
+  loadProfile,
+  savePreferences,
+  saveResume,
+  validatePreferences,
+} from '../src/profile.mjs';
 
 let tmp;
 let n = 0;
@@ -70,15 +79,19 @@ test('valid preferences are cleaned up', () => {
     location: { remote: false, remoteOnly: true, hybridNear: '  Testville, NY ', maxCommuteMiles: 25 },
     salaryFloor: null,
     dealbreakers: [' unpaid '],
+    excludeTitles: [' Account Executive '],
     keywords: { ai: ['LLM'] },
     priorities: [' Plugin roles first. ', 'Custom code over page builders.'],
   });
   assert.deepEqual(problems, []);
   assert.deepEqual(preferences, {
     tracks: ['wordpress'],
-    location: { remote: false, remoteOnly: true, hybridNear: 'Testville, NY', maxCommuteMiles: 25 },
+    location: { remote: false, remoteOnly: true, usOnly: false, hybridNear: 'Testville, NY', maxCommuteMiles: 25 },
     salaryFloor: null,
     dealbreakers: ['unpaid'],
+    targetTitles: [],
+    titleFamilies: [],
+    excludeTitles: ['Account Executive'],
     keywords: { ai: ['LLM'], wordpress: [] },
     priorities: ['Plugin roles first.', 'Custom code over page builders.'],
   });
@@ -160,4 +173,50 @@ test('a resume with placeholders or bad text is refused and nothing changes', ()
   assert.equal(readFileSync(join(dir, 'resume.md'), 'utf8'), '# Old\n');
   assert.deepEqual(readdirSync(dir), ['resume.md']);
   assert.doesNotThrow(() => saveResume('# Sam\n\nSee [my site](https://example.com)', { dataDir: dir, now: AT }), 'a Markdown link is not a placeholder');
+});
+
+// ---- Saving edited preferences from the Profile page ----
+
+const EDITED = {
+  tracks: ['ai'],
+  location: { remote: true, remoteOnly: true, hybridNear: ' Hyde Park, NY ', maxCommuteMiles: null },
+  salaryFloor: 120000,
+  dealbreakers: ['unpaid', ' commission only '],
+  excludeTitles: ['Account Executive'],
+  keywords: { ai: ['LLM', 'RAG'], wordpress: [] },
+  priorities: ['Applied AI roles first.'],
+};
+
+test('saving preferences writes clean JSON and backs up the old file', () => {
+  const dir = dataDir({ 'resume.md': '# Sam\n', 'preferences.json': '{"tracks":["wordpress"]}' });
+  const { preferences, backup } = savePreferences(EDITED, { dataDir: dir, now: AT });
+  assert.equal(backup, 'preferences-history/preferences-20261020-093005.json');
+  assert.equal(readFileSync(join(dir, 'preferences-history', 'preferences-20261020-093005.json'), 'utf8'), '{"tracks":["wordpress"]}');
+  assert.equal(preferences.location.hybridNear, 'Hyde Park, NY', 'text is trimmed');
+  assert.deepEqual(preferences.dealbreakers, ['unpaid', 'commission only']);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')), preferences);
+  assert.deepEqual(load(dir).preferences, preferences);
+  assert.deepEqual(load(dir).problems, []);
+  assert.deepEqual(readdirSync(dir).sort(), ['preferences-history', 'preferences.json', 'resume.md'], 'no temp file left behind');
+
+  assert.equal(savePreferences(EDITED, { dataDir: dir, now: AT }).backup, 'preferences-history/preferences-20261020-093005-2.json');
+});
+
+test('the first preferences save has nothing to back up', () => {
+  const dir = dataDir({ 'resume.md': '# Sam\n' });
+  assert.equal(savePreferences(EDITED, { dataDir: dir, now: AT }).backup, null);
+  assert.ok(!existsSync(join(dir, 'preferences-history')));
+});
+
+test('preferences with any problem are refused and nothing changes', () => {
+  const dir = dataDir({ 'preferences.json': '{"tracks":["ai"]}' });
+  const refuse = (raw, message) =>
+    assert.throws(() => savePreferences(raw, { dataDir: dir, now: AT }), (err) => err instanceof PreferencesSaveError && message.test(err.message));
+  refuse({ ...EDITED, salaryFloor: -5 }, /^Not saved: salaryFloor must be a positive number/);
+  refuse({ ...EDITED, tracks: ['crypto'] }, /tracks: unknown crypto/);
+  refuse({ ...EDITED, dealbreakers: ['ok', ''] }, /dealbreakers: skipped an entry that is not text/);
+  refuse({ ...EDITED, extra: true }, /unknown field "extra"/);
+  refuse(['not', 'an', 'object'], /must be a JSON object/);
+  assert.equal(readFileSync(join(dir, 'preferences.json'), 'utf8'), '{"tracks":["ai"]}');
+  assert.deepEqual(readdirSync(dir), ['preferences.json']);
 });

@@ -3,6 +3,7 @@
   "location": { "remote": true, "hybridNear": "Riverton, NY", "maxCommuteMiles": 40 },
   "salaryFloor": 85000,
   "dealbreakers": ["unpaid", "commission only", "relocation required"],
+  "titleFamilies": ["AI Engineer", "WordPress Developer", "Web Developer", "Solutions Architect", "Forward Deployed Engineer"],
   "keywords": {
     "ai": ["LLM", "AI engineer", "prompt engineering", "RAG", "evaluation"],
     "wordpress": ["WordPress", "PHP", "Gutenberg", "WooCommerce", "front-end"]

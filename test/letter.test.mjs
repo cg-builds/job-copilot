@@ -20,6 +20,7 @@ const taskOf = (body) => (body.format.properties.claims ? 'letter' : body.format
 // letter JSON first (to simulate a model mistake); every request body is kept in fn.requests.
 function replay(name, { editLetter, raw } = {}) {
   const fn = async (url, init) => {
+    if (url.endsWith('/api/tags')) return new Response(JSON.stringify({ models: [{ name: 'qwen3.8:27b', model: 'qwen3.8:27b' }] }));
     const body = JSON.parse(init.body);
     const task = taskOf(body);
     fn.requests.push({ task, body });
@@ -156,7 +157,7 @@ test('a reply that fails validation twice raises an error with the raw reply', a
     assert.equal(err.raw, '{"greeting": "Hi"}');
     return true;
   });
-  assert.equal(fetch.requests.length, 2, 'one retry');
+  assert.equal(fetch.requests.length, 4, 'one retry on the desktop PC, then one on the server');
 });
 
 // ---- Storage ----

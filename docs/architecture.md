@@ -184,34 +184,51 @@ Cover letters and resume reviews follow the same path with their own checks: cla
 
 ```mermaid
 flowchart TB
-  start(["Search button,<br/>npm run search,<br/>or daily task"]) --> plan["Build plan from<br/>data/watchlist.json"]
+  start(["Search button,<br/>npm run search,<br/>or daily task"]) --> plan["Build plan from<br/>data/watchlist.json<br/>and found boards"]
   plan --> limit{"Rate limit OK?<br/>checked against<br/>source_fetches log"}
   limit -- no --> skip["Skip this step,<br/>say why"]
   limit -- yes --> fetch["Polite pause, then fetch<br/>with a named User-Agent,<br/>size and time limits;<br/>log it in source_fetches"]
   fetch --> seen{"Each posting:<br/>seen before?<br/>sources_seen"}
+  fetch --> found["Apply links to Greenhouse,<br/>Lever or Ashby boards<br/>join discovered_boards"]
   seen -- yes --> drop1["Ignore"]
   seen -- no --> dup{"Same company<br/>and title already stored?"}
   dup -- yes --> merge["Record the extra source<br/>on the existing job"]
-  dup -- no --> filt{"Dealbreakers, remoteOnly,<br/>hybrid area, keywords"}
+  dup -- no --> filt{"Title-family gate,<br/>dealbreakers, remoteOnly,<br/>US only, hybrid area"}
   filt -- fails --> drop2["Count as filtered"]
   filt -- passes --> add["Add to New matches"]
-  add --> score["Score up to 10 per run<br/>with the analysis pipeline"]
-  score --> inbox(["Inbox ranked by fit"])
+  add --> screen{"Screen by reading<br/>on the PC (waits if off):<br/>quoted hard excludes,<br/>duties done or new"}
+  screen -- drop --> out["Screened out,<br/>with the quote"]
+  screen -- meets_all or one_gap --> score["Score up to 50 per run, newest first<br/>with the analysis pipeline"]
+  score --> inbox(["Inbox ranked by fit,<br/>with the verdict"])
 ```
 
 A failing source or posting is reported in the run summary and never stops the rest of the run.
 
 ## Data model
 
-One SQLite file, `data/job-copilot.sqlite` (`:memory:` in example mode). Migrations are append only, and the schema version is the number of migrations that have run (4 today, stored in `PRAGMA user_version` and reported by `GET /api/health`). The diagram shows the main columns; the tables also have `created_at`, `updated_at`, `found_at` or `first_seen_at` timestamps as defined in `MIGRATIONS` in `src/db.mjs`.
+One SQLite file, `data/job-copilot.sqlite` (`:memory:` in example mode). Migrations are append only, and the schema version is the number of migrations that have run (7 today, stored in `PRAGMA user_version` and reported by `GET /api/health`). The diagram shows the main columns; the tables also have `created_at`, `updated_at`, `found_at` or `first_seen_at` timestamps as defined in `MIGRATIONS` in `src/db.mjs`.
 
 ```mermaid
 erDiagram
   jobs ||--o{ job_sources : "found at"
   jobs ||--o{ analyses : "scored by"
+  jobs ||--o{ screenings : "screened by"
   jobs ||--o{ letters : "drafts"
   jobs ||--o| applications : "tracked as"
 
+  screenings {
+    int job_id
+    text verdict "meets_all, one_gap or drop"
+    text excludes_json "rule and quote"
+    text duties_json "done or new"
+    text wishlist_json
+  }
+  discovered_boards {
+    text source "greenhouse, lever or ashby"
+    text board
+    text last_match_at
+    text dropped_at
+  }
   jobs {
     int id PK
     text title

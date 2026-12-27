@@ -6,7 +6,7 @@
 
 @font-face {
   font-family: "Archivo";
-  src: url("/fonts/archivo-latin-wght-normal.woff2") format("woff2");
+  src: url("fonts/archivo-latin-wght-normal.woff2") format("woff2");
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -355,6 +355,15 @@ main {
 
 .banner {
   margin: 0 0 var(--gap);
+}
+
+/* Only on the public demo (demo.mjs adds it to the page). */
+.demo-banner {
+  border: 1px solid var(--notice-border);
+}
+
+.demo-banner a {
+  color: inherit;
 }
 
 .banner.warn,
@@ -1449,6 +1458,49 @@ ul.matches {
   line-height: 24px;
 }
 
+/* Edit forms on the Profile page: one column at reading width, checkboxes inline with their text. */
+#preferences-form,
+#resume-form {
+  max-width: var(--measure);
+}
+
+.form-label {
+  font-weight: 500;
+  margin: 16px 0 4px;
+}
+
+.form-label:first-child {
+  margin-top: 0;
+}
+
+label.check-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0;
+  font-weight: 400;
+}
+
+label.check-row input {
+  width: auto;
+  min-height: 0;
+}
+
+.form-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0 var(--gap);
+}
+
+.resume-editor {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: var(--fs-small);
+}
+
+.hint.error-text {
+  color: var(--error-ink);
+}
+
 .resume h3 {
   font-size: var(--fs-title);
   line-height: 32px;
@@ -1888,4 +1940,89 @@ ol.changes ins {
     margin-top: 10px;
   }
 
+}
+
+/* The reading screen on a match: a verdict tag, then duties done, new and wish-list items missed. */
+.screening {
+  margin: 6px 0 4px;
+}
+
+.screening .why {
+  margin: 4px 0 0;
+}
+
+.verdict {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: var(--radius-mark);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--hl-ink);
+}
+
+.verdict.meets_all {
+  background: var(--hl-yes);
+}
+
+.verdict.one_gap {
+  background: var(--hl-part);
+}
+
+.verdict.drop {
+  background: var(--hl-no);
+}
+
+/* On the jobs list the verdict sits after the job title. */
+#jobs-body .verdict {
+  margin-left: 8px;
+  vertical-align: 1px;
+}
+
+.screened-out-card {
+  margin-top: var(--gap);
+}
+
+.screened-out-card > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.screened-out blockquote {
+  margin: 6px 0 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--hl-no);
+}
+
+.screening-card h2 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.screening-card mark.hl {
+  padding: 1px 2px;
+  border-radius: var(--radius-mark);
+  color: var(--hl-ink);
+}
+
+.screening-card mark.yes {
+  background: var(--hl-yes-soft);
+}
+
+.screening-card mark.no {
+  background: var(--hl-no-soft);
+}
+
+.screening-card blockquote {
+  margin: 4px 0 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+}
+
+.screen-list {
+  padding-left: 18px;
+}
+
+.screen-list li + li {
+  margin-top: 8px;
 }

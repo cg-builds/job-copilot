@@ -12,7 +12,7 @@ const WIDE = '(min-width: 961px)';
 // The list's sort, filters and length. Kept across reloads (after Keep, Dismiss or a search), so
 // the list does not jump back to the top 25.
 const view = { sort: 'score', track: '', remote: '', company: '', shown: PAGE_SIZE };
-const SOURCE_NAMES = { greenhouse: 'Greenhouse', lever: 'Lever', ashby: 'Ashby', remotive: 'Remotive', adzuna: 'Adzuna', paste: 'pasted text', link: 'a link' };
+const SOURCE_NAMES = { greenhouse: 'Greenhouse', lever: 'Lever', ashby: 'Ashby', ycombinator: 'Y Combinator', remotive: 'Remotive', himalayas: 'Himalayas', jobicy: 'Jobicy', remoteok: 'Remote OK', adzuna: 'Adzuna', linkedin: 'a LinkedIn alert', indeed: 'an Indeed alert', paste: 'pasted text', link: 'a link' };
 const isActive = (run) => run?.state === 'queued' || run?.state === 'running';
 
 let token = 0;
@@ -28,6 +28,10 @@ function credit(s) {
   const link = (text) => (s.url ? safeLink(s.url, text) : text);
   if (s.source === 'remotive') return el('span', {}, 'via ', link('Remotive'));
   if (s.source === 'adzuna') return el('span', {}, 'on Adzuna (', link('Jobs by Adzuna'), ')');
+  // Himalayas, Jobicy and Remote OK each ask to be named as the source with a link back.
+  if (s.source === 'himalayas') return el('span', {}, 'via ', link('Himalayas'));
+  if (s.source === 'jobicy') return el('span', {}, 'via ', link('Jobicy'));
+  if (s.source === 'remoteok') return el('span', {}, 'via ', link('Remote OK'));
   return el('span', {}, 'on ', link(SOURCE_NAMES[s.source] ?? s.source));
 }
 
@@ -41,7 +45,7 @@ export async function showInbox() {
   if (!box.childElementCount) box.replaceChildren(el('p', { className: 'muted', textContent: 'Loading...' }));
   let data;
   try {
-    data = await getJson('/api/inbox');
+    data = await getJson('api/inbox');
   } catch (err) {
     if (mine === token) box.replaceChildren(el('p', { className: 'banner error', textContent: `Could not load the inbox: ${err.message}` }));
     return;
@@ -52,7 +56,7 @@ export async function showInbox() {
   const { button, message } = searchControls(data);
   box.replaceChildren(
     el('div', { className: 'page-head' }, el('div', {}, el('h2', { className: 'page-title', textContent: 'New matches' }), el('p', { className: 'page-status', textContent: inboxStatus(data) })), button, message),
-    el('div', { className: 'inbox-layout' }, el('aside', { className: 'inbox-side' }, searchCard(data)), el('div', { className: 'inbox-main' }, matchesCard(data.jobs))),
+    el('div', { className: 'inbox-layout' }, el('aside', { className: 'inbox-side' }, searchCard(data)), el('div', { className: 'inbox-main' }, matchesCard(data.jobs), screenedOutCard(data.screenedOut ?? []))),
   );
   if (isActive(data.run)) setTimeout(() => mine === token && showInbox(), POLL_MS);
 }
@@ -71,7 +75,7 @@ function searchControls({ run, canSearch }) {
   button.addEventListener('click', async () => {
     button.disabled = true;
     try {
-      await sendJson('POST', '/api/search', {});
+      await sendJson('POST', 'api/search', {});
       showInbox();
     } catch (err) {
       message.textContent = err.message;
@@ -106,9 +110,11 @@ function searchCard({ run, needsProfile, watchlist, sources }) {
       chips(watchlist.companies.map((c) => [c.name, el('span', { className: 'muted', textContent: SOURCE_NAMES[c.source] ?? c.source })])),
       el('h3', { textContent: 'Remote job searches' }),
       chips(watchlist.searches.map((t) => [t])),
+      watchlist.ycRoles?.length ? el('h3', { textContent: 'Y Combinator roles (remote)' }) : null,
+      watchlist.ycRoles?.length ? chips(watchlist.ycRoles.map((r) => [r])) : null,
     ),
     watchlist.problems.length ? el('ul', { className: 'problems' }, ...watchlist.problems.map((p) => el('li', { textContent: p }))) : null,
-    el('p', { className: 'small muted fetched', textContent: `Last fetched: ${lastFetches}. Each search scores up to 10 new matches with the local model; the rest are scored next time.` }),
+    el('p', { className: 'small muted fetched', textContent: `Last fetched: ${lastFetches}. Each search scores up to 50 matches right after fetching, newest first; any left over are scored next time.` }),
     runView(run),
   );
 }
@@ -225,6 +231,66 @@ function matchesCard(jobs) {
   );
 }
 
+const VERDICT_NAMES = { meets_all: 'Meets all', one_gap: 'One gap' };
+
+// The reading screen's result for one match: verdict, duties done, duties new, wish-list items missed.
+function screeningView(s) {
+  if (!s) return el('p', { className: 'small muted', textContent: 'Not screened yet: the next search reads it on the desktop PC.' });
+  const row = (label, items, tone) =>
+    items.length ? el('p', { className: 'why small' }, `${label}: `, ...joinNodes(items.map((t) => (tone ? el('mark', { className: `hl ${tone}`, textContent: t }) : t)), ', ')) : null;
+  return el(
+    'div',
+    { className: 'screening' },
+    el('span', { className: `verdict ${s.verdict}`, textContent: VERDICT_NAMES[s.verdict] ?? s.verdict }),
+    row('Duties done', s.done, 'yes'),
+    row('Duties new', s.new, 'no'),
+    row('Wish list missed', s.wishlist, null),
+  );
+}
+
+// Jobs the reading screen dropped, each with its reason and the posting's own words. They can be
+// put back in the inbox (Keep) or dismissed like any match.
+function screenedOutCard(jobs) {
+  if (!jobs.length) return null;
+  const item = (job) => {
+    const li = el('li', { className: 'match screened-out' });
+    const act = (status, label) => {
+      const b = el('button', { type: 'button', className: 'link', textContent: label });
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        try {
+          await sendJson('PATCH', `api/jobs/${job.id}/inbox`, { status });
+          li.remove();
+          showInbox();
+        } catch (err) {
+          b.disabled = false;
+          li.append(el('p', { className: 'message error', textContent: err.message }));
+        }
+      });
+      return b;
+    };
+    li.append(
+      el(
+        'div',
+        { className: 'match-body' },
+        el('a', { href: `#/job/${job.id}`, className: 'match-title', textContent: job.title || `Job #${job.id}` }),
+        el('div', { className: 'muted', textContent: [job.company, job.location].filter(Boolean).join(' · ') }),
+        el('p', { className: 'small', textContent: job.reason }),
+        job.quote ? el('blockquote', { className: 'small muted', textContent: job.quote }) : null,
+      ),
+      el('div', { className: 'actions' }, act('kept', 'Keep anyway'), act('dismissed', 'Dismiss')),
+    );
+    return li;
+  };
+  return el(
+    'details',
+    { className: 'card screened-out-card' },
+    el('summary', { textContent: `Screened out (${jobs.length})` }),
+    el('p', { className: 'small muted', textContent: 'Each of these has a hard exclude or too many duties your resume does not show. The reason is quoted from the posting.' }),
+    el('ul', { className: 'matches' }, ...jobs.map(item)),
+  );
+}
+
 // Explanations are cut to two lines; "more" opens the ones that were really cut.
 function fitSummaries(list) {
   for (const p of list.querySelectorAll('.summary-text:not(.folded)')) {
@@ -258,7 +324,7 @@ function matchItem(job) {
     b.addEventListener('click', async () => {
       b.disabled = true;
       try {
-        await sendJson('PATCH', `/api/jobs/${job.id}/inbox`, { status });
+        await sendJson('PATCH', `api/jobs/${job.id}/inbox`, { status });
         item.remove();
         showInbox();
       } catch (err) {
@@ -294,6 +360,7 @@ function matchItem(job) {
       { className: 'match-body' },
       el('a', { href: `#/job/${job.id}`, className: 'match-title', textContent: job.title || `Job #${job.id}` }),
       meta ? el('div', { className: 'muted', textContent: meta }) : null,
+      screeningView(job.screening),
       why,
       summary,
       toggle,

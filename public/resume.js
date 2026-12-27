@@ -43,8 +43,8 @@ const state = {
   draft: '',
   origin: 'the text you pasted', // where the draft came from, for the line above the suggestions
   jobId: '', // the analyzed job to tailor to, or '' for a general review
-  provider: 'ollama',
-  reviewProvider: 'ollama', // the model of the current review; answers go to the same one
+  provider: 'auto',
+  reviewProvider: 'auto', // the model choice of the current review; answers go to the same one
   reviewed: null, // the text the current review is for; the box is locked while it is set
   issues: [],
   reviewRun: null,
@@ -95,7 +95,7 @@ async function reviewSaved(jobId = state.jobId, replacing = false) {
   if (jobId) body.jobId = Number(jobId);
   const mine = token;
   try {
-    const { text, issues, run } = await sendJson('POST', '/api/resume/review', body);
+    const { text, issues, run } = await sendJson('POST', 'api/resume/review', body);
     if (replacing ? mine !== token : state.reviewed !== null || state.draft.trim()) return; // CG started something else meanwhile
     clearReview();
     page.setText(text);
@@ -131,8 +131,9 @@ function buildPage() {
   const modelPick = el(
     'select',
     { id: 'resume-model' },
-    el('option', { value: 'ollama', textContent: 'Local Qwen (nothing leaves this PC)' }),
-    el('option', { value: 'claude', textContent: 'Claude (name and contact details removed first)' }),
+    el('option', { value: 'auto', textContent: 'Best available: desktop PC, then Claude, then the server (name and contact details removed first)' }),
+    el('option', { value: 'ollama', textContent: 'Local only: desktop PC, then the server (nothing leaves home)' }),
+    el('option', { value: 'claude', textContent: 'Claude only (name and contact details removed first)' }),
   );
   const modelField = el('div', { hidden: true }, el('label', { htmlFor: modelPick.id, textContent: 'Model' }), modelPick);
   const jobHint = el('p', { className: 'hint' });
@@ -147,7 +148,7 @@ function buildPage() {
 
   async function loadPickers() {
     try {
-      const [{ jobs }, { claudeAvailable }] = await Promise.all([getJson('/api/jobs'), getJson('/api/resume/review')]);
+      const [{ jobs }, { claudeAvailable }] = await Promise.all([getJson('api/jobs'), getJson('api/resume/review')]);
       const analyzed = jobs.filter((j) => j.fitScore !== null && j.fitScore !== undefined);
       jobPick.replaceChildren(
         jobPick.options[0],
@@ -161,7 +162,7 @@ function buildPage() {
       // The list arrives after the page is drawn; a review in progress keeps both pickers locked.
       jobPick.disabled = !analyzed.length || state.reviewed !== null;
       modelField.hidden = !claudeAvailable;
-      if (!claudeAvailable) state.provider = 'ollama';
+      if (!claudeAvailable) state.provider = 'auto';
       modelPick.value = state.provider;
       modelPick.disabled = state.reviewed !== null;
     } catch {
@@ -180,7 +181,7 @@ function buildPage() {
 
   savedButton.addEventListener('click', async () => {
     try {
-      const profile = await getJson('/api/profile');
+      const profile = await getJson('api/profile');
       setText(profile.resume);
       state.origin = profile.source === 'example' ? 'the fictional example resume' : SAVED_ORIGIN;
       say(profile.source === 'example' ? 'Loaded the fictional example resume, because data/resume.md does not exist yet.' : 'Loaded your saved resume.', 'ok');
@@ -313,7 +314,7 @@ async function startReview(button, say) {
   const body = { text, provider: state.provider };
   if (state.jobId) body.jobId = Number(state.jobId);
   try {
-    const { issues, run } = await sendJson('POST', '/api/resume/review', body);
+    const { issues, run } = await sendJson('POST', 'api/resume/review', body);
     clearReview();
     Object.assign(state, { reviewed: text, issues, reviewRun: run, reviewProvider: state.provider });
     page.hush();
@@ -335,7 +336,7 @@ function follow() {
     if (mine !== token) return;
     let data;
     try {
-      data = await getJson('/api/resume/review');
+      data = await getJson('api/resume/review');
     } catch {
       setTimeout(tick, 5000);
       return;
@@ -406,7 +407,7 @@ function progressCard(run, title, what, usually) {
     el('h2', { textContent: waiting ? 'Waiting for the model to finish another task' : title }),
     el('progress', { ariaLabel: what }),
     el('p', { role: 'status', textContent: `${waiting ? 'Queued' : 'Working'}. ${elapsed} seconds so far; it usually takes ${usually}.` }),
-    elapsed > SLOW_SECONDS ? el('p', { className: 'muted', textContent: 'Still working. If the model does not answer within 5 minutes, this stops and says so.' }) : null,
+    elapsed > SLOW_SECONDS ? el('p', { className: 'muted', textContent: 'Still working. If a model does not answer within 5 minutes, the next one is tried, and if none can, this stops and says so.' }) : null,
   );
 }
 
@@ -501,7 +502,7 @@ async function sendAnswers(button, message) {
   if (!items.length) return;
   button.disabled = true;
   try {
-    ({ run: state.reviseRun } = await sendJson('POST', '/api/resume/revise', { text: state.reviewed, items, provider: state.reviewProvider }));
+    ({ run: state.reviseRun } = await sendJson('POST', 'api/resume/revise', { text: state.reviewed, items, provider: state.reviewProvider }));
     message.hidden = true;
     render();
     follow();
@@ -809,14 +810,14 @@ async function saveResume(text, button, say) {
   try {
     let saved;
     try {
-      saved = await sendJson('PUT', '/api/resume', { text });
+      saved = await sendJson('PUT', 'api/resume', { text });
     } catch (err) {
       if (!err.body?.needsConfirm) throw err;
       if (!confirm(`${err.message}\n\nSave anyway?`)) {
         button.disabled = false;
         return;
       }
-      saved = await sendJson('PUT', '/api/resume', { text, createProfile: true });
+      saved = await sendJson('PUT', 'api/resume', { text, createProfile: true });
     }
     const where = saved.backup ? ` The old version is in data/${saved.backup}.` : '';
     state.saved = `Saved to data/resume.md.${where} ${saved.note}`;

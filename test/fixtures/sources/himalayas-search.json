@@ -1,0 +1,36 @@
+{
+  "updatedAt": 1798000000,
+  "nextCursor": null,
+  "totalCount": 2,
+  "jobs": [
+    {
+      "guid": "https://himalayas.app/companies/brightloom/jobs/implementation-manager",
+      "title": "Implementation Manager",
+      "companyName": "Brightloom (fictional)",
+      "companySlug": "brightloom",
+      "locationRestrictions": [
+        "United States"
+      ],
+      "applicationLink": "https://jobs.ashbyhq.com/brightloom/0b7e0000-0000-4000-8000-000000000001",
+      "description": "<p>Lead customer implementations for field service teams.</p><p>Travel up to 5%.</p>",
+      "excerpt": "Lead implementations",
+      "minSalary": 110000,
+      "maxSalary": 130000,
+      "currency": "USD",
+      "salaryPeriod": "year",
+      "employmentType": "Full Time",
+      "pubDate": 1797900000
+    },
+    {
+      "guid": "https://himalayas.app/companies/tidewell/jobs/solutions-consultant",
+      "title": "Solutions Consultant",
+      "companyName": "Tidewell (fictional)",
+      "locationRestrictions": [
+        "United Kingdom"
+      ],
+      "applicationLink": "https://boards.greenhouse.io/tidewell/jobs/555",
+      "description": "<p>Run discovery for UK customers.</p>",
+      "employmentType": "Full Time"
+    }
+  ]
+}

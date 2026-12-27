@@ -1,4 +1,5 @@
-// Dependency-free lint: syntax-checks every .mjs file in the repo with `node --check`.
+// Dependency-free lint: syntax-checks every .mjs file in the repo and the browser .js modules in
+// public/ with `node --check` (package.json sets "type": "module", so .js files are checked as modules).
 // Prints one line per problem and exits 1 if any file fails.
 import { readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -13,7 +14,7 @@ function walk(dir, out = []) {
     if (skip.has(entry.name)) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) walk(full, out);
-    else if (entry.name.endsWith('.mjs')) out.push(full);
+    else if (entry.name.endsWith('.mjs') || (entry.name.endsWith('.js') && relative(root, dir) === 'public')) out.push(full);
   }
   return out;
 }

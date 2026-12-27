@@ -45,6 +45,8 @@ export async function ollamaChat({
     if (res.status === 404 && /not found/i.test(message)) {
       throw new LlmError(`The model "${model}" is not installed in Ollama. Run: ollama pull ${model}`, { kind: 'model_missing' });
     }
+    // The public demo's model gate answers 429 (limit reached) or 503 (busy) with a message for people.
+    if ((res.status === 429 || res.status === 503) && reply?.error) throw new LlmError(message, { kind: 'busy' });
     throw new LlmError(`Ollama returned an error: ${message}`, { kind: 'api' });
   }
   if (!reply?.message) throw new LlmError('Ollama sent a reply this app cannot read.', { kind: 'api' });

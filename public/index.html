@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Job Copilot</title>
-    <link rel="preload" href="/fonts/archivo-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="/styles.css" />
-    <script type="module" src="/app.js"></script>
+    <link rel="preload" href="fonts/archivo-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="app.js"></script>
   </head>
   <body>
     <header class="rail">
@@ -88,15 +88,25 @@
 
       <section id="view-profile" hidden>
         <section class="card">
-          <h2>Preferences</h2>
+          <div class="card-head">
+            <h2>Preferences</h2>
+            <button type="button" id="edit-preferences" class="secondary">Edit preferences</button>
+          </div>
+          <p id="preferences-status" class="hint" role="status" hidden></p>
           <dl id="preferences" class="prefs"></dl>
+          <form id="preferences-form" hidden></form>
         </section>
         <section class="card">
           <div class="card-head">
             <h2>Resume</h2>
-            <a class="button" href="#/resume">Improve this resume</a>
+            <div class="actions">
+              <button type="button" id="edit-resume" class="secondary">Edit resume</button>
+              <a class="button" href="#/resume">Improve this resume</a>
+            </div>
           </div>
+          <p id="resume-status" class="hint" role="status" hidden></p>
           <article id="resume" class="resume"></article>
+          <form id="resume-form" hidden></form>
         </section>
       </section>
     </main>

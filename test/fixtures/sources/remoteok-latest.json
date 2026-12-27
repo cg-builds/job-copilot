@@ -1,0 +1,34 @@
+[
+  {
+    "last_updated": 1798000000,
+    "legal": "Fictional fixture for tests. Link back to Remote OK."
+  },
+  {
+    "slug": "remote-solutions-engineer-orchard-nine-801",
+    "id": "801",
+    "epoch": 1797900000,
+    "company": "Orchard Nine (fictional)",
+    "position": "Solutions Engineer",
+    "tags": [
+      "saas",
+      "sales"
+    ],
+    "description": "<p>Demo our platform to prospects.</p>",
+    "location": "US Only",
+    "apply_url": "https://job-boards.greenhouse.io/orchardnine/jobs/4004",
+    "url": "https://remoteok.com/remote-jobs/remote-solutions-engineer-orchard-nine-801",
+    "salary_min": 0,
+    "salary_max": 0
+  },
+  {
+    "slug": "remote-ai-trainer-802",
+    "id": "802",
+    "company": "Somewhere (fictional)",
+    "position": "AI Trainer",
+    "description": "<p>Label data.</p>",
+    "location": "Europe",
+    "url": "https://remoteok.com/remote-jobs/802",
+    "salary_min": 20000,
+    "salary_max": 30000
+  }
+]

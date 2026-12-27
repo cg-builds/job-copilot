@@ -600,6 +600,7 @@ test('a search runs in the background and fills the inbox; matches can be kept o
   const scoring = async (url, init) => {
     if (url.endsWith('/api/tags')) return new Response(JSON.stringify({ models: [{ name: 'qwen3.8:27b', model: 'qwen3.8:27b' }] }));
     const body = JSON.parse(init.body);
+    if (body.format.properties.duties) return new Response(fixture('ollama/screen-cedar-quill.json'));
     const task = body.format.properties.fit_score ? 'score' : 'extract';
     const text = body.messages.at(-1).content;
     const name = /Lumenfield/.test(text) ? 'ai-engineer-lumenfield' : /Cedar & Quill/.test(text) ? 'wordpress-developer-cedar-quill' : 'fullstack-northwind-long';
@@ -625,7 +626,7 @@ test('a search runs in the background and fills the inbox; matches can be kept o
     let inbox = (await send('GET', '/api/inbox')).body;
     assert.equal(inbox.canSearch, true);
     assert.equal(inbox.watchlist.companies.length, 2);
-    assert.deepEqual(inbox.sources.map((s) => [s.source, s.enabled]), [['greenhouse', true], ['lever', true], ['ashby', true], ['remotive', true], ['adzuna', false]]);
+    assert.deepEqual(inbox.sources.map((s) => [s.source, s.enabled]), [['greenhouse', true], ['lever', true], ['ashby', true], ['ycombinator', false], ['remotive', true], ['himalayas', false], ['jobicy', false], ['remoteok', false], ['adzuna', false], ['alerts', false]]);
 
     assert.equal((await send('POST', '/api/search', { force: true })).status, 400);
     assert.equal((await send('POST', '/api/search', {}, { origin: 'http://evil.example' })).status, 403);
@@ -638,8 +639,11 @@ test('a search runs in the background and fills the inbox; matches can be kept o
 
     inbox = (await send('GET', '/api/inbox')).body;
     assert.equal(inbox.run.state, 'done');
-    assert.match(inbox.run.lines.join('\n'), /New in the inbox: 3\. Scored this run: 3/);
-    assert.equal(inbox.jobs.length, 3);
+    assert.match(inbox.run.lines.join('\n'), /New in the inbox: 3\. Screened this run: 2 meet all, 0 one gap, 1 screened out\./);
+    assert.match(inbox.run.lines.join('\n'), /Scored this run: 2\./, 'a screened-out job is not scored');
+    assert.equal(inbox.jobs.length, 2);
+    assert.ok(inbox.jobs.every((j) => j.screening?.verdict === 'meets_all'));
+    assert.deepEqual(inbox.screenedOut.map((j) => [j.title, j.reason, j.quote]), [['WordPress Developer', 'The workplace line says on-site or hybrid, away from Hyde Park, NY', 'Workplace: hybrid']]);
     assert.ok(inbox.jobs.every((j) => typeof j.fitScore === 'number'));
     assert.ok(inbox.sources.find((s) => s.source === 'remotive').last, 'the fetch is logged for the rate limit');
     assert.equal(fetched.filter((u) => u.startsWith('https://remotive.com/')).length, 1);
@@ -656,7 +660,7 @@ test('a search runs in the background and fills the inbox; matches can be kept o
     assert.equal((await send('PATCH', `/api/jobs/${next.id}/inbox`, { status: 'dismissed' })).status, 200);
 
     inbox = (await send('GET', '/api/inbox')).body;
-    assert.equal(inbox.jobs.length, 1);
+    assert.equal(inbox.jobs.length, 0);
     assert.deepEqual((await send('GET', '/api/jobs')).body.jobs.map((j) => j.id), [best.id], 'kept jobs join the job list');
   } finally {
     await new Promise((resolve) => app.close(resolve));
@@ -739,7 +743,7 @@ test('resume review input is checked before anything runs', () =>
       [{ text: '   ' }, /empty/],
       [{ text: 42 }, /must be text/],
       [{ text: weakResume, model: 'x' }, /Unknown field: model/],
-      [{ text: weakResume, provider: 'gpt' }, /provider must be ollama or claude/],
+      [{ text: weakResume, provider: 'gpt' }, /provider must be auto, ollama or claude/],
       [{ text: weakResume, provider: 'claude' }, /ANTHROPIC_API_KEY is not set/],
     ];
     for (const [body, error] of cases) {
@@ -886,6 +890,54 @@ test('resume saves are checked like every other write', () =>
     assert.equal((await send('PUT', '/api/resume', { text: weakResume, createProfile: true }, { origin: null, referer: null })).status, 403);
     assert.equal((await send('DELETE', '/api/resume')).status, 405);
     assert.deepEqual(readdirSync(dataDir), []);
+  }));
+
+test('preferences can be edited once the profile is your own, with a backup of the old file', () =>
+  withResumeApp(async ({ send, dataDir }) => {
+    const prefs = {
+      tracks: ['ai'],
+      location: { remote: true, remoteOnly: true, usOnly: true, hybridNear: 'Hyde Park, NY', maxCommuteMiles: null },
+      salaryFloor: 120000,
+      dealbreakers: ['unpaid'],
+      targetTitles: ['AI Solutions Consultant'],
+      titleFamilies: ['Customer Success'],
+      excludeTitles: ['Account Executive'],
+      keywords: { ai: ['LLM'], wordpress: [] },
+      priorities: [],
+    };
+    const example = await send('PUT', '/api/preferences', { preferences: prefs });
+    assert.equal(example.status, 409);
+    assert.match(example.body.error, /Save your own resume first/);
+    assert.deepEqual(readdirSync(dataDir), [], 'nothing is written while the example profile is shown');
+
+    assert.equal((await send('PUT', '/api/resume', { text: weakResume, createProfile: true })).status, 200);
+    const first = await send('PUT', '/api/preferences', { preferences: prefs });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.backup, null);
+    assert.deepEqual(first.body.profile.preferences, prefs);
+    assert.equal(first.body.profile.preferencesFound, true);
+    assert.match(first.body.note, /next search uses these preferences/);
+
+    const second = await send('PUT', '/api/preferences', { preferences: { ...prefs, salaryFloor: 130000 } });
+    assert.equal(second.status, 200);
+    assert.match(second.body.backup, /^preferences-history\/preferences-\d{8}-\d{6}\.json$/);
+    assert.equal(JSON.parse(readFileSync(join(dataDir, ...second.body.backup.split('/')), 'utf8')).salaryFloor, 120000);
+    assert.equal(second.body.profile.preferences.salaryFloor, 130000);
+
+    const cases = [
+      [{ preferences: { ...prefs, salaryFloor: 'lots' } }, /salaryFloor must be a positive number/],
+      [{ preferences: { ...prefs, colour: 'blue' } }, /unknown field "colour"/],
+      [{ preferences: prefs, backup: false }, /Unknown field: backup/],
+      [{}, /must be a JSON object/],
+    ];
+    for (const [body, error] of cases) {
+      const res = await send('PUT', '/api/preferences', body);
+      assert.equal(res.status, 400);
+      assert.match(res.body.error, error);
+    }
+    assert.equal(JSON.parse(readFileSync(join(dataDir, 'preferences.json'), 'utf8')).salaryFloor, 130000, 'a refused save changes nothing');
+    assert.equal((await send('PUT', '/api/preferences', { preferences: prefs }, { origin: null, referer: null })).status, 403);
+    assert.equal((await send('GET', '/api/preferences')).status, 405);
   }));
 
 // A fictional job with an analysis: Python missing, WordPress met, Docker partly met.

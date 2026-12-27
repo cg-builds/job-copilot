@@ -3,5 +3,6 @@
     { "name": "Anthropic", "source": "greenhouse", "board": "anthropic" },
     { "name": "OpenAI", "source": "ashby", "board": "openai" }
   ],
-  "searches": ["AI engineer", "WordPress"]
+  "searches": ["AI engineer", "WordPress"],
+  "ycRoles": ["software-engineer"]
 }

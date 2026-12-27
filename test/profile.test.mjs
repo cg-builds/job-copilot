@@ -179,7 +179,7 @@ test('a resume with placeholders or bad text is refused and nothing changes', ()
 
 const EDITED = {
   tracks: ['ai'],
-  location: { remote: true, remoteOnly: true, hybridNear: ' Hyde Park, NY ', maxCommuteMiles: null },
+  location: { remote: true, remoteOnly: true, hybridNear: ' Maplewick, NY ', maxCommuteMiles: null },
   salaryFloor: 120000,
   dealbreakers: ['unpaid', ' commission only '],
   excludeTitles: ['Account Executive'],
@@ -192,7 +192,7 @@ test('saving preferences writes clean JSON and backs up the old file', () => {
   const { preferences, backup } = savePreferences(EDITED, { dataDir: dir, now: AT });
   assert.equal(backup, 'preferences-history/preferences-20261020-093005.json');
   assert.equal(readFileSync(join(dir, 'preferences-history', 'preferences-20261020-093005.json'), 'utf8'), '{"tracks":["wordpress"]}');
-  assert.equal(preferences.location.hybridNear, 'Hyde Park, NY', 'text is trimmed');
+  assert.equal(preferences.location.hybridNear, 'Maplewick, NY', 'text is trimmed');
   assert.deepEqual(preferences.dealbreakers, ['unpaid', 'commission only']);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'preferences.json'), 'utf8')), preferences);
   assert.deepEqual(load(dir).preferences, preferences);

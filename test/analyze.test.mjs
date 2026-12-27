@@ -149,7 +149,7 @@ test('a salary that is not in the posting is dropped, never guessed', async () =
 
 test('the hybridNear area is matched by its state name, never inside other words', () => {
   const prefs = profile.preferences; // hybridNear "Riverton, NY"
-  for (const place of ['Poughkeepsie, NY', 'New York City', 'NYC or remote', 'Brooklyn, New York']) assert.equal(inHybridArea(place, prefs), true, place);
+  for (const place of ['Quillby, NY', 'New York City', 'NYC or remote', 'Brooklyn, New York']) assert.equal(inHybridArea(place, prefs), true, place);
   for (const place of ['Austin, TX', 'Sunnyvale, CA', 'York, PA', 'Remote']) assert.equal(inHybridArea(place, prefs), false, place);
   assert.equal(inHybridArea(null, prefs), null);
   assert.equal(inHybridArea('Austin, TX', { ...prefs, location: { ...prefs.location, hybridNear: null } }), null);

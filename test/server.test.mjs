@@ -643,7 +643,7 @@ test('a search runs in the background and fills the inbox; matches can be kept o
     assert.match(inbox.run.lines.join('\n'), /Scored this run: 2\./, 'a screened-out job is not scored');
     assert.equal(inbox.jobs.length, 2);
     assert.ok(inbox.jobs.every((j) => j.screening?.verdict === 'meets_all'));
-    assert.deepEqual(inbox.screenedOut.map((j) => [j.title, j.reason, j.quote]), [['WordPress Developer', 'The workplace line says on-site or hybrid, away from Hyde Park, NY', 'Workplace: hybrid']]);
+    assert.deepEqual(inbox.screenedOut.map((j) => [j.title, j.reason, j.quote]), [['WordPress Developer', 'The workplace line says on-site or hybrid, away from Maplewick, NY', 'Workplace: hybrid']]);
     assert.ok(inbox.jobs.every((j) => typeof j.fitScore === 'number'));
     assert.ok(inbox.sources.find((s) => s.source === 'remotive').last, 'the fetch is logged for the rate limit');
     assert.equal(fetched.filter((u) => u.startsWith('https://remotive.com/')).length, 1);
@@ -896,7 +896,7 @@ test('preferences can be edited once the profile is your own, with a backup of t
   withResumeApp(async ({ send, dataDir }) => {
     const prefs = {
       tracks: ['ai'],
-      location: { remote: true, remoteOnly: true, usOnly: true, hybridNear: 'Hyde Park, NY', maxCommuteMiles: null },
+      location: { remote: true, remoteOnly: true, usOnly: true, hybridNear: 'Maplewick, NY', maxCommuteMiles: null },
       salaryFloor: 120000,
       dealbreakers: ['unpaid'],
       targetTitles: ['AI Solutions Consultant'],

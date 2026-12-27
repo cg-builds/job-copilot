@@ -65,7 +65,7 @@ test('the demo shows saved screenings at once: verdicts on jobs and new matches,
   );
   assert.match(inbox.screenedOut.find((j) => j.title === 'Web Developer').reason, /away from Riverton, NY/, 'the fictional seeker\'s town, never the real one');
 
-  assert.doesNotMatch(JSON.stringify(inbox), /Hyde Park/, 'nothing about the real job seeker');
+  assert.doesNotMatch(JSON.stringify(inbox), /Maplewick/, 'the demo never shows the default home');
 
   const { jobs } = await get('/api/jobs');
   assert.deepEqual(jobs.map((j) => j.verdict).sort(), ['meets_all', 'one_gap', null].sort());

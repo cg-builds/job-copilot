@@ -3,7 +3,7 @@ Cedar & Quill Agency (fictional company for testing)
 Hybrid: Riverton, NY office two days a week
 
 About the role
-Cedar & Quill builds websites for museums, libraries and small businesses in the Hudson Valley. You will own sites from first build to long-term care.
+Cedar & Quill builds websites for museums, libraries and small businesses in the Corran Valley. You will own sites from first build to long-term care.
 
 Responsibilities
 - Build custom block themes and Gutenberg blocks

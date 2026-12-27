@@ -61,11 +61,12 @@ export const TASKS = {
 
 // Screening (src/screen.mjs, prompts/screen.md).
 export const SCREEN = {
-  // CG's home. Hybrid or on-site work counts only within commuting distance of it: these places
+  // The job seeker's home, a made-up town by default: set your own here or with SCREEN_HOME and
+  // SCREEN_NEAR. Hybrid or on-site work counts only within commuting distance of it: these places
   // (and nothing else) are near enough. New York City is not. The public demo sets SCREEN_HOME and
   // SCREEN_NEAR (comma separated) to its fictional job seeker's town.
-  home: process.env.SCREEN_HOME || 'Hyde Park, NY',
-  nearHome: process.env.SCREEN_NEAR ? process.env.SCREEN_NEAR.split(',').map((s) => s.trim()).filter(Boolean) : ['Hyde Park', 'Poughkeepsie', 'Rhinebeck', 'Kingston', 'Hudson Valley', 'Dutchess County', 'Beacon', 'Fishkill', 'Wappingers Falls', 'New Paltz', 'Newburgh', 'Red Hook'],
+  home: process.env.SCREEN_HOME || 'Maplewick, NY',
+  nearHome: process.env.SCREEN_NEAR ? process.env.SCREEN_NEAR.split(',').map((s) => s.trim()).filter(Boolean) : ['Maplewick', 'Quillby', 'Torrey Hollow', 'Wrenfield Falls', 'Ashcombe Valley', 'Bellmere County'],
   // Seniority words checked against the title in code before the model reads anything.
   seniorTitles: ['Senior', 'Sr', 'Staff', 'Principal', 'Lead'],
   // Travel above this share of the time is a hard exclude.

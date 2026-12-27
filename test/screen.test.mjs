@@ -14,7 +14,7 @@ const settle = (r = reply, title = 'WordPress Developer') => settleScreening(r, 
 test('every quote is checked, and the verdict comes from what holds up, not from the model', () => {
   const s = settle();
   assert.equal(s.modelVerdict, 'meets_all');
-  assert.equal(s.verdict, 'drop', 'hybrid in Riverton is not near Hyde Park');
+  assert.equal(s.verdict, 'drop', 'hybrid in Riverton is not near Maplewick');
   assert.deepEqual(s.excludes, [{ rule: 'location', quote: 'Hybrid: Riverton, NY office two days a week' }]);
   assert.match(s.checks.join('\n'), /Travel over 10%: not counted, the quote gives no share of time for travel/);
   assert.match(s.checks.join('\n'), /Needs a security clearance: not counted, the quote is not in the posting/);
@@ -30,7 +30,7 @@ test('every quote is checked, and the verdict comes from what holds up, not from
   assert.match(s.checks.join('\n'), /"Run the agency's podcast": left out, the quoted line is not in the posting/);
   assert.deepEqual(s.wishlist.map((w) => w.item), ['Four years of WordPress', 'Headless WordPress'], 'years never count as a missing duty');
   assert.doesNotMatch(s.reason, /—/);
-  assert.deepEqual(dropReason(s), { reason: 'On-site or hybrid away from Hyde Park, NY', quote: 'Hybrid: Riverton, NY office two days a week' });
+  assert.deepEqual(dropReason(s), { reason: 'On-site or hybrid away from Maplewick, NY', quote: 'Hybrid: Riverton, NY office two days a week' });
 });
 
 test('without an exclude, 1 to 3 new duties are one gap and 4 are a drop', () => {
@@ -53,11 +53,11 @@ test('the prompt states the same drop line as the code', () => {
 });
 
 test('travel counts only over 10%, and an office near home is fine', () => {
-  const text = `${posting}\nTravel up to 25% to client sites.\nTravel about 10% of the time.\nHybrid in our Poughkeepsie office, 2 days a week.`;
+  const text = `${posting}\nTravel up to 25% to client sites.\nTravel about 10% of the time.\nHybrid in our Quillby office, 2 days a week.`;
   const run = (excludes) => settleScreening({ ...reply, excludes }, { posting: text, resume: profile.resume, title: 'WordPress Developer' });
   assert.deepEqual(run([{ rule: 'travel', quote: 'Travel up to 25% to client sites.' }]).excludes.map((e) => e.rule), ['travel']);
   assert.deepEqual(run([{ rule: 'travel', quote: 'Travel about 10% of the time.' }]).excludes, []);
-  assert.deepEqual(run([{ rule: 'location', quote: 'Hybrid in our Poughkeepsie office, 2 days a week.' }]).excludes, []);
+  assert.deepEqual(run([{ rule: 'location', quote: 'Hybrid in our Quillby office, 2 days a week.' }]).excludes, []);
 });
 
 test('too few checkable duties keep the stricter verdict', () => {
@@ -85,7 +85,7 @@ test('screening uses only the PC model, and says so when it is off', async () =>
     const body = JSON.parse(init.body);
     assert.equal(body.model, 'qwen3.8:27b');
     assert.ok(body.format.properties.duties, 'the screening schema is sent');
-    assert.match(body.messages[0].content, /within a daily commute of Hyde Park, NY/);
+    assert.match(body.messages[0].content, /within a daily commute of Maplewick, NY/);
     assert.match(body.messages.at(-1).content, /Mentor a junior developer/, 'the whole posting is read');
     return new Response(JSON.stringify(envelope));
   };
@@ -112,8 +112,8 @@ test('a workplace line asking for an office away from home drops the job in code
   assert.equal(onsiteAway({ text: sierraLike }), 'Workplace: On-site');
   assert.equal(onsiteAway({ text: 'Location: Remote\nWorkplace: Hybrid\nWork.' }), 'Workplace: Hybrid');
   assert.equal(onsiteAway({ text: 'Workplace type: In-office (Austin)' }), 'Workplace type: In-office (Austin)');
-  assert.equal(onsiteAway({ text: 'Location: Poughkeepsie, NY\nWorkplace: Hybrid' }), null, 'near home is fine');
-  assert.equal(onsiteAway({ text: 'Workplace: Hybrid', location: 'Kingston, NY' }), null, 'the job location counts too');
+  assert.equal(onsiteAway({ text: 'Location: Quillby, NY\nWorkplace: Hybrid' }), null, 'near home is fine');
+  assert.equal(onsiteAway({ text: 'Workplace: Hybrid', location: 'Torrey Hollow, NY' }), null, 'the job location counts too');
   assert.equal(onsiteAway({ text: 'Location: Remote\nWorkplace: Remote' }), null);
   assert.equal(onsiteAway({ text: 'We value a hybrid of skills. Lunch when working onsite.' }), null, 'only a workplace line counts, not prose');
 
@@ -122,6 +122,6 @@ test('a workplace line asking for an office away from home drops the job in code
   assert.equal(asked, 0, 'no model call');
   assert.equal(s.verdict, 'drop');
   assert.deepEqual(s.excludes, [{ rule: 'onsite_away', quote: 'Workplace: On-site' }]);
-  assert.match(dropReason(s).reason, /workplace line says on-site or hybrid, away from Hyde Park/);
+  assert.match(dropReason(s).reason, /workplace line says on-site or hybrid, away from Maplewick/);
   assert.equal(codeExclude({ title: 'Solutions Engineer', description: 'Location: Remote - US\nWorkplace: Remote' }), null);
 });

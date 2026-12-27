@@ -91,7 +91,7 @@ test('hybrid or on-site postings are kept only inside the hybridNear area', () =
   assert.deepEqual(filterPosting(job('Austin, TX', 'Hybrid, 3 days a week in our office.'), prefs), { keep: false, reason: 'location', phrase: 'hybrid' });
   assert.deepEqual(filterPosting(job('Chicago, IL', 'This role is on-site.'), prefs), { keep: false, reason: 'location', phrase: 'on-site' });
   assert.deepEqual(filterPosting(job('New York, NY', 'Hybrid, 3 days a week in our office.'), prefs), { keep: true });
-  assert.deepEqual(filterPosting(job('Poughkeepsie, NY', 'Onsite two days a week.'), prefs), { keep: true });
+  assert.deepEqual(filterPosting(job('Quillby, NY', 'Onsite two days a week.'), prefs), { keep: true });
   assert.deepEqual(filterPosting(job('Austin, TX', 'Fully remote WordPress work.'), prefs), { keep: true }, 'no hybrid or on-site wording');
   assert.deepEqual(filterPosting(job('Remote, US', 'Remote, with an on-site team week each year.'), prefs), { keep: true });
   assert.deepEqual(filterPosting(job('USA', 'Hybrid teams welcome.', 'remotive'), prefs), { keep: true }, 'Remotive only lists remote jobs');

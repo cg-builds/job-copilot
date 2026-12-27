@@ -149,7 +149,7 @@ function editPreferences() {
   const remote = checkbox('pref-remote', 'Remote jobs are fine', prefs.location.remote);
   const remoteOnly = checkbox('pref-remote-only', 'Remote only (skip hybrid and on-site jobs)', prefs.location.remoteOnly);
   const usOnly = checkbox('pref-us-only', 'US only (skip jobs located only in other countries)', prefs.location.usOnly ?? false);
-  const hybridNear = el('input', { id: 'pref-hybrid', value: prefs.location.hybridNear ?? '', placeholder: 'Hyde Park, NY' });
+  const hybridNear = el('input', { id: 'pref-hybrid', value: prefs.location.hybridNear ?? '', placeholder: 'Maplewick, NY' });
   const commute = el('input', { id: 'pref-commute', inputMode: 'numeric', value: prefs.location.maxCommuteMiles ?? '' });
   const salary = el('input', { id: 'pref-salary', inputMode: 'numeric', value: prefs.salaryFloor ?? '', placeholder: '100K' });
   const dealbreakers = listBox('pref-dealbreakers', prefs.dealbreakers);

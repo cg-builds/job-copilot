@@ -137,7 +137,7 @@ export function quoteFound(quote, source) {
 }
 
 // Hybrid and on-site jobs only count inside the area of preferences.location.hybridNear: its last
-// part ("NY" in "Hyde Park, NY"), written as that name or one of the other names listed here.
+// part ("NY" in "Maplewick, NY"), written as that name or one of the other names listed here.
 const AREA_NAMES = { NY: ['NY', 'NYC', 'New York'] };
 const OUT_OF_AREA_MAX_SCORE = 40;
 

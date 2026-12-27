@@ -38,4 +38,4 @@ Web developer with 7 years of WordPress and front-end work, now building small A
 
 ## Education
 
-- B.A. in Communication, State University of New York at New Paltz (2017)
+- B.A. in Communication, State University of New York at Wrenfield (2017)
